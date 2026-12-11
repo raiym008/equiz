@@ -3,6 +3,7 @@ import { useNavigate, useParams } from 'react-router-dom';
 import type { QuizSessionOut, QuizSubmitPayload } from '../types';
 import { testService } from '../services/test.service';
 import { resultService } from '../services/result.service';
+import { resolveAssetUrl } from '../config/env';
 
 function formatTimer(seconds: number): string {
   const mins = Math.floor(seconds / 60);
@@ -409,6 +410,19 @@ const Quiz: React.FC = () => {
           </div>
 
           <h2 className="eq-q-text">{currentItem.payload.question}</h2>
+
+          {currentItem.payload.images && currentItem.payload.images.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, marginBottom: 18 }}>
+              {currentItem.payload.images.map((src, imgIdx) => (
+                <img
+                  key={imgIdx}
+                  src={resolveAssetUrl(src)}
+                  alt={`Сұрақ суреті ${imgIdx + 1}`}
+                  style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 12, border: '1px solid #e2e8f0', objectFit: 'contain' }}
+                />
+              ))}
+            </div>
+          )}
 
           <div className="eq-options">
             {Object.entries(currentItem.payload.options).map(([letter, text]) => {

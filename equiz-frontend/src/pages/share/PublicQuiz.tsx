@@ -10,6 +10,7 @@ import type {
 import { testService } from '../../services/test.service';
 import { questionService } from '../../services/question.service';
 import { resultService } from '../../services/result.service';
+import { resolveAssetUrl } from '../../config/env';
 
 interface StoredSession {
   attempt_id: string;
@@ -1019,7 +1020,7 @@ const PublicQuiz: React.FC = () => {
         }
       `}</style>
 
-      <div className="pq-brand">eQuiz</div>
+      <div className="pq-brand">equiz</div>
 
       <div className="pq-main">
         {step === 'loading' && (
@@ -1236,6 +1237,18 @@ const PublicQuiz: React.FC = () => {
                 {currentQuestionIndex + 1} / {totalQuestions}
               </span>
               <h2 className="pq-q-text">{currentItem.payload.question}</h2>
+              {currentItem.payload.images && currentItem.payload.images.length > 0 && (
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, marginTop: 14 }}>
+                  {currentItem.payload.images.map((src, imgIdx) => (
+                    <img
+                      key={imgIdx}
+                      src={resolveAssetUrl(src)}
+                      alt={`Сұрақ суреті ${imgIdx + 1}`}
+                      style={{ maxWidth: '100%', maxHeight: 340, borderRadius: 12, border: '1px solid #e2e8f0', objectFit: 'contain' }}
+                    />
+                  ))}
+                </div>
+              )}
               {currentItem.payload.is_multi && (
                 <div className="pq-multi-hint">
                   Бірнеше дұрыс жауапты таңдаңыз
@@ -1453,6 +1466,18 @@ const PublicQuiz: React.FC = () => {
                     <div style={{ fontWeight: 700, marginBottom: 8, fontSize: '0.98rem' }}>
                       {idx + 1}. {q.question}
                     </div>
+                    {q.images && q.images.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
+                        {q.images.map((src, imgIdx) => (
+                          <img
+                            key={imgIdx}
+                            src={resolveAssetUrl(src)}
+                            alt={`Сұрақ суреті ${imgIdx + 1}`}
+                            style={{ maxWidth: '100%', maxHeight: 240, borderRadius: 10, border: '1px solid #e2e8f0', objectFit: 'contain' }}
+                          />
+                        ))}
+                      </div>
+                    )}
                     {Object.entries(q.options).map(([key, text]) => {
                       const isRight = q.correct_keys.includes(key);
                       const isPicked = q.selected_keys.includes(key);

@@ -30,6 +30,8 @@ class Deck(Base):
     )
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_file_url: Mapped[str | None] = mapped_column(Text, nullable=True)
+    source_file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
 
     # Сілтемені уақытша жабу/ашу және қауіпсіз өшіру (Soft Delete)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)

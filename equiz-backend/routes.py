@@ -1,11 +1,13 @@
 import os
 import time
 import shutil
-from fastapi import APIRouter, UploadFile, File, HTTPException, Depends, Header
+import uuid
+from fastapi import APIRouter, UploadFile, File, HTTPException, Depends, Header, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 import config
+import storage
 from database import get_db
 from models import Deck, StudyItem, QuizAttempt, FlashcardProgress
 from parser import parse_universal_equiz
@@ -45,6 +47,8 @@ def _deck_to_out(deck: Deck) -> DeckOut:
         share_code=deck.share_code,
         title=deck.title,
         description=deck.description,
+        source_file_url=deck.source_file_url,
+        source_file_name=deck.source_file_name,
         is_active=deck.is_active,
         settings=deck.settings,
         created_at=deck.created_at,
@@ -131,7 +135,7 @@ def submit_public_attempt(
     response_model=list[StudyItemCreate],
     dependencies=[Depends(require_admin)],
 )
-def parse_deck_file(file: UploadFile = File(...)):
+def parse_deck_file(response: Response, file: UploadFile = File(...)):
     if not file.filename or not file.filename.lower().endswith(".docx"):
         raise HTTPException(status_code=400, detail="Тек .docx форматындағы файлды жүктеңіз")
 
@@ -145,13 +149,23 @@ def parse_deck_file(file: UploadFile = File(...)):
             detail=f"Файл өлшемі {config.MAX_UPLOAD_SIZE_MB} МБ-тан аспауы керек",
         )
 
-    safe_filename = f"{int(time.time())}_{os.path.basename(file.filename)}"
+    base_name = os.path.basename(file.filename)
+    safe_filename = f"{int(time.time())}_{base_name}"
     file_path = os.path.join(config.UPLOAD_DIR, safe_filename)
+    draft_deck_id = str(uuid.uuid4())
 
     try:
+        raw_bytes = file.file.read()
         with open(file_path, "wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
-        parsed_items = parse_universal_equiz(file_path)
+            buffer.write(raw_bytes)
+        source_url = storage.upload_bytes(
+            raw_bytes,
+            f"decks/{draft_deck_id}/{base_name}",
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        )
+        parsed_items = parse_universal_equiz(file_path, deck_id=draft_deck_id)
+        response.headers["X-Source-File-Url"] = source_url
+        response.headers["X-Source-File-Name"] = base_name
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Файлды талдау қатесі: {str(e)}")
     finally:
@@ -204,6 +218,8 @@ def create_deck(payload: DeckCreate, db: Session = Depends(get_db)):
     deck = Deck(
         title=payload.title.strip(),
         description=payload.description.strip() if payload.description else None,
+        source_file_url=payload.source_file_url,
+        source_file_name=payload.source_file_name,
         is_active=payload.is_active,
         settings=payload.settings.model_dump(),
     )
@@ -482,5 +498,5 @@ def submit_admin_quiz(
     if not latest_attempt:
         raise HTTPException(status_code=404, detail="Белсенді тест сессиясы табылмады")
     return submit_participant_attempt(
-        db, latest_attempt.id, req, latest_attempt.session_token
+        db, latest_attempt.id, req, None, skip_token_check=True
     )

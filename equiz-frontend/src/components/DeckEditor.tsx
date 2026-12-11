@@ -7,6 +7,7 @@ import type {
   StudyItemDraft,
 } from '../types';
 import { testService } from '../services/test.service';
+import { resolveAssetUrl } from '../config/env';
 
 interface DeckEditorProps {
   initialDeck?: DeckOut | null;
@@ -822,6 +823,19 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
                         })
                       }
                     />
+
+                    {item.payload.images && item.payload.images.length > 0 && (
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, margin: '10px 0 12px' }}>
+                        {item.payload.images.map((src, imgIdx) => (
+                          <img
+                            key={imgIdx}
+                            src={resolveAssetUrl(src)}
+                            alt={`Сұрақ суреті ${imgIdx + 1}`}
+                            style={{ maxWidth: '100%', maxHeight: 240, borderRadius: 10, border: '1px solid #e2e8f0', objectFit: 'contain' }}
+                          />
+                        ))}
+                      </div>
+                    )}
 
                     <div className="eq-ce-hint">
                       1× басу — дұрыс жауап · 2× басу — мәтінді өңдеу

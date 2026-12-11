@@ -4,12 +4,15 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class McqPayload(BaseModel):
-    question: str = Field(..., min_length=1)
+    question: str = Field(default="")
+    images: List[str] = Field(default_factory=list)
     options: Dict[str, str] = Field(..., min_length=2)
     correct_keys: List[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_correct_keys(self) -> "McqPayload":
+        if not self.question.strip() and not self.images:
+            raise ValueError("Сұрақ мәтіні немесе сурет болуы керек")
         invalid = [k for k in self.correct_keys if k not in self.options]
         if invalid:
             raise ValueError(f"Дұрыс жауап кілттері нұсқаларда жоқ: {invalid}")
@@ -18,6 +21,7 @@ class McqPayload(BaseModel):
 
 class McqPublicPayload(BaseModel):
     question: str
+    images: List[str] = Field(default_factory=list)
     options: Dict[str, str]
     is_multi: bool
 
@@ -53,6 +57,8 @@ class DeckSettings(BaseModel):
 class DeckCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=255)
     description: Optional[str] = None
+    source_file_url: Optional[str] = None
+    source_file_name: Optional[str] = None
     is_active: bool = True
     settings: DeckSettings = Field(default_factory=DeckSettings)
     items: List[StudyItemCreate] = Field(..., min_length=1)
@@ -63,6 +69,8 @@ class DeckOut(BaseModel):
     share_code: str
     title: str
     description: Optional[str]
+    source_file_url: Optional[str] = None
+    source_file_name: Optional[str] = None
     is_active: bool
     settings: DeckSettings
     created_at: datetime
@@ -137,6 +145,7 @@ class QuizSubmitRequest(BaseModel):
 class QuizQuestionResult(BaseModel):
     item_id: str
     question: str
+    images: List[str] = Field(default_factory=list)
     options: Dict[str, str]
     selected_keys: List[str]
     correct_keys: List[str]

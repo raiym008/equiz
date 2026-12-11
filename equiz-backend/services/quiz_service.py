@@ -32,6 +32,7 @@ def _build_public_items(deck: Deck, ordered_ids: list[str]) -> list[QuizItemPubl
                 points=item.points,
                 payload=McqPublicPayload(
                     question=p["question"],
+                    images=p.get("images", []),
                     options=p["options"],
                     is_multi=len(p.get("correct_keys", [])) > 1,
                 ),
@@ -105,14 +106,14 @@ def start_participant_attempt(
 
 
 def resume_participant_attempt(
-    db: Session, attempt_id: str, session_token: str | None
+    db: Session, attempt_id: str, session_token: str | None, skip_token_check: bool = False
 ) -> QuizSessionOut:
     """Қатысушы бетті кездейсоқ жаңартып жіберсе, сол сессияны жалғастырады."""
     attempt = db.query(QuizAttempt).filter(QuizAttempt.id == attempt_id).first()
     if not attempt:
         raise HTTPException(status_code=404, detail="Тест сессиясы табылмады")
 
-    if not verify_attempt_token(session_token, attempt.token_hash):
+    if not skip_token_check and not verify_attempt_token(session_token, attempt.token_hash):
         raise HTTPException(status_code=403, detail="Сессия токені жарамсыз")
 
     if attempt.status == "completed":
@@ -165,12 +166,13 @@ def submit_participant_attempt(
     attempt_id: str,
     req: QuizSubmitRequest,
     session_token: str | None,
+    skip_token_check: bool = False
 ) -> QuizAttemptOut:
     attempt = db.query(QuizAttempt).filter(QuizAttempt.id == attempt_id).first()
     if not attempt:
         raise HTTPException(status_code=404, detail="Тест сессиясы табылмады")
 
-    if not verify_attempt_token(session_token, attempt.token_hash):
+    if not skip_token_check and not verify_attempt_token(session_token, attempt.token_hash):
         raise HTTPException(status_code=403, detail="Сессия токені жарамсыз")
 
     # Идемпотенттілік: егер батырма екі рет басылса, қате бермей дайын нәтижені қайтарамыз
@@ -217,6 +219,7 @@ def submit_participant_attempt(
             QuizQuestionResult(
                 item_id=item_id,
                 question=p["question"],
+                images=p.get("images", []),
                 options=p["options"],
                 selected_keys=selected_keys,
                 correct_keys=correct_keys,

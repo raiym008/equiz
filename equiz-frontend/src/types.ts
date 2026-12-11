@@ -1,5 +1,6 @@
 export interface McqPayload {
   question: string;
+  images?: string[];
   options: Record<string, string>;
   correct_keys: string[];
   is_multi?: boolean;
@@ -36,6 +37,8 @@ export interface DeckSettings {
 export interface DeckCreatePayload {
   title: string;
   description?: string | null;
+  source_file_url?: string | null;
+  source_file_name?: string | null;
   is_active?: boolean;
   settings?: DeckSettings;
   items: StudyItemDraft[];
@@ -46,6 +49,8 @@ export interface DeckOut {
   share_code: string;
   title: string;
   description: string | null;
+  source_file_url?: string | null;
+  source_file_name?: string | null;
   is_active: boolean;
   settings?: DeckSettings;
   items: StudyItemDraft[];
@@ -76,6 +81,7 @@ export interface SharedQuizInfo {
 
 export interface McqPublicPayload {
   question: string;
+  images?: string[];
   options: Record<string, string>;
   is_multi: boolean;
 }
@@ -133,6 +139,7 @@ export interface QuizSubmitPayload {
 export interface QuizQuestionResult {
   item_id: string;
   question: string;
+  images?: string[];
   options: Record<string, string>;
   selected_keys: string[];
   correct_keys: string[];

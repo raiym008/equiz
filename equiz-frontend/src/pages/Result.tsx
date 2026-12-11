@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import type { QuizAttemptOut } from '../types';
 import { resultService } from '../services/result.service';
+import { resolveAssetUrl } from '../config/env';
 
 const Result: React.FC = () => {
   const { resultId } = useParams<{ resultId: string }>();
@@ -298,6 +299,19 @@ const Result: React.FC = () => {
             </div>
 
             <p className="equiz-question-text">{item.question}</p>
+
+            {item.images && item.images.length > 0 && (
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+                {item.images.map((src, imgIdx) => (
+                  <img
+                    key={imgIdx}
+                    src={resolveAssetUrl(src)}
+                    alt={`Сұрақ суреті ${imgIdx + 1}`}
+                    style={{ maxWidth: '100%', maxHeight: 260, borderRadius: 10, border: '1px solid #e2e8f0', objectFit: 'contain' }}
+                  />
+                ))}
+              </div>
+            )}
 
             <div className="equiz-options-list">
               {Object.entries(item.options).map(([letter, text]) => {
