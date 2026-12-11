@@ -37,14 +37,21 @@ def compress_image_to_webp(
     target_max_bytes: int = TARGET_WEBP_BYTES,
 ) -> bytes:
     """
-    Суретті макс. 1000px өлшеміне дейін кішірейтіп, WEBP форматына (сапасы 82 -> 40)
-    сығымдайды, нәтижесі қатаң түрде <= 500 КБ (0.5 МБ) болуын қамтамасыз етеді.
+    PNG, JPEG, BMP, TIFF, GIF, WEBP және Windows WMF/EMF (растеризация мүмкін болса)
+    суреттерін макс. 1000px өлшеміне дейін кішірейтіп, WEBP форматына (сапасы 82 -> 40)
+    сығымдайды (<= 500 КБ / 0.5 МБ).
     """
-    img = Image.open(io.BytesIO(raw_bytes))
-    if img.mode in ("RGBA", "LA", "P"):
-        img = img.convert("RGBA")
-    elif img.mode != "RGB":
-        img = img.convert("RGB")
+    with Image.open(io.BytesIO(raw_bytes)) as opened:
+        if getattr(opened, "is_animated", False):
+            opened.seek(0)
+        opened.load()
+
+        if opened.mode in ("RGBA", "LA") or (
+            opened.mode == "P" and "transparency" in opened.info
+        ):
+            img = opened.convert("RGBA")
+        else:
+            img = opened.convert("RGB")
 
     if max(img.width, img.height) > max_dim:
         img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)

@@ -1,12 +1,30 @@
+import logging
 import re
 import uuid
+from typing import Iterator
 from docx import Document
+from docx.text.paragraph import Paragraph
 import storage
 
+logger = logging.getLogger("equiz.parser")
+
+_W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+_W_P = f"{{{_W_NS}}}p"
+_W_TBL = f"{{{_W_NS}}}tbl"
+_W_TR = f"{{{_W_NS}}}tr"
+_W_TC = f"{{{_W_NS}}}tc"
+_W_SDT = f"{{{_W_NS}}}sdt"
+_W_SDT_CONTENT = f"{{{_W_NS}}}sdtContent"
+
 _BLIP_TAG = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
-_EMBED_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
 _VML_IMAGEDATA_TAG = "{urn:schemas-microsoft-com:vml}imagedata"
-_REL_ID_ATTR = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+
+_R_EMBED = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
+_R_LINK = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}link"
+_R_ID = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}id"
+_R_PICT = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}pict"
+_O_RELID = "{urn:schemas-microsoft-com:office:office}relid"
+
 _MC_ALT_CONTENT = "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent"
 _MC_CHOICE = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Choice"
 _MC_FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
@@ -23,24 +41,54 @@ def _run_is_marked(run) -> bool:
     return False
 
 
+def _iter_body_paragraphs(container_elem, doc: Document) -> Iterator[Paragraph]:
+    """
+    Құжат денесіндегі барлық блоктарды (w:p параграфтар, w:tbl кестелердің
+    жолдары мен ұяшықтары, кірістірілген кестелер және w:sdt контент блоктары)
+    нақты құжат ретімен (document order) қайтарады.
+    Біріктірілген ұяшықтарды (gridSpan/vMerge) қайталамай, әр w:tc элементін бір рет оқиды.
+    """
+    for child in container_elem:
+        tag = child.tag
+        if tag == _W_P:
+            yield Paragraph(child, doc)
+        elif tag == _W_TBL:
+            for tr in child:
+                if tr.tag != _W_TR:
+                    continue
+                for tc in tr:
+                    if tc.tag != _W_TC:
+                        continue
+                    yield from _iter_body_paragraphs(tc, doc)
+        elif tag == _W_SDT:
+            for sub in child:
+                if sub.tag == _W_SDT_CONTENT:
+                    yield from _iter_body_paragraphs(sub, doc)
+
+
 def _collect_image_rids(elem) -> list[str]:
     """
-    Параграф XML-інен a:blip (r:embed) және v:imagedata (r:id) сурет сілтемелерін
-    құжаттағы ретімен жинайды. mc:AlternateContent ішінде mc:Choice табылса,
-    mc:Fallback дубликатын өткізіп жібереді.
+    Параграф XML ағашынан барлық сурет relationship ID-лерін жинайды:
+    - a:blip (wp:inline, wp:anchor қалқымалы суреттер, wpg:wgp топталған фигуралар, wps:txbx мәтін өрістері)
+    - v:imagedata (ескі VML фигуралар мен суреттер)
+    mc:AlternateContent ішінде mc:Choice сурет берсе, mc:Fallback дубликатын өткізіп жібереді.
     """
     rids: list[str] = []
-    if elem.tag == _BLIP_TAG:
-        r_id = elem.get(_EMBED_ATTR)
+    tag = elem.tag
+
+    if tag == _BLIP_TAG:
+        r_id = elem.get(_R_EMBED) or elem.get(_R_LINK)
         if r_id:
             rids.append(r_id)
         return rids
-    if elem.tag == _VML_IMAGEDATA_TAG:
-        r_id = elem.get(_REL_ID_ATTR)
+
+    if tag == _VML_IMAGEDATA_TAG:
+        r_id = elem.get(_R_ID) or elem.get(_R_PICT) or elem.get(_O_RELID)
         if r_id:
             rids.append(r_id)
         return rids
-    if elem.tag == _MC_ALT_CONTENT:
+
+    if tag == _MC_ALT_CONTENT:
         choice_rids: list[str] = []
         fallback_rids: list[str] = []
         for child in elem:
@@ -58,15 +106,35 @@ def _collect_image_rids(elem) -> list[str]:
     return rids
 
 
-def _extract_paragraph_images(paragraph, doc: Document, deck_id: str) -> list[str]:
+def _resolve_image_part(doc: Document, r_id: str):
+    part = doc.part.related_parts.get(r_id)
+    if part is not None:
+        return part
+    rel = doc.part.rels.get(r_id)
+    if rel is not None and not getattr(rel, "is_external", False):
+        return getattr(rel, "target_part", None)
+    return None
+
+
+def _extract_paragraph_images(paragraph: Paragraph, doc: Document, deck_id: str) -> list[str]:
     urls: list[str] = []
     for r_id in _collect_image_rids(paragraph._element):
-        if r_id not in doc.part.related_parts:
+        img_part = _resolve_image_part(doc, r_id)
+        if img_part is None:
             continue
-        blob = doc.part.related_parts[r_id].blob
-        webp_bytes = storage.compress_image_to_webp(blob)
-        key = f"decks/{deck_id}/images/{uuid.uuid4().hex}.webp"
-        urls.append(storage.upload_bytes(webp_bytes, key, "image/webp"))
+        content_type = getattr(img_part, "content_type", "unknown")
+        try:
+            webp_bytes = storage.compress_image_to_webp(img_part.blob)
+            key = f"decks/{deck_id}/images/{uuid.uuid4().hex}.webp"
+            urls.append(storage.upload_bytes(webp_bytes, key, "image/webp"))
+        except Exception as exc:
+            logger.warning(
+                "Skipping unconvertible embedded image (rId=%s, content_type=%s): %s",
+                r_id,
+                content_type,
+                exc,
+            )
+            continue
     return urls
 
 
@@ -77,6 +145,7 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
 
     pending_images: list[str] = []
     has_active_question: bool = False
+    current_is_numbered: bool = False
     current_question_text: list[str] = []
     current_question_images: list[str] = []
     current_options: dict[str, str] = {}
@@ -84,7 +153,8 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
     current_bold_correct: list[str] = []
 
     def save_current_question() -> None:
-        nonlocal has_active_question, current_question_text, current_question_images
+        nonlocal has_active_question, current_is_numbered
+        nonlocal current_question_text, current_question_images
         nonlocal current_options, current_correct, current_bold_correct
         if (current_question_text or current_question_images) and len(current_options) >= 2:
             correct_keys: list[str] = []
@@ -105,24 +175,21 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
                 },
             })
         has_active_question = False
+        current_is_numbered = False
         current_question_text.clear()
         current_question_images.clear()
         current_options.clear()
         current_correct = None
         current_bold_correct.clear()
 
-    for paragraph in doc.paragraphs:
+    for paragraph in _iter_body_paragraphs(doc.element.body, doc):
         raw_text = paragraph.text
         text = raw_text.strip()
         para_images = _extract_paragraph_images(paragraph, doc, target_deck_id)
         if not text and not para_images:
             continue
 
-        # Тек суреттен тұратын параграф:
-        # - Егер алдыңғы сұрақтың нұсқалары жиналып қойған болса, ол сұрақты жауып,
-        #   суретті КЕЛЕСІ сұраққа (pending_images) сақтаймыз.
-        # - Егер белсенді сұрақ әлі басталмаған болса, pending_images буферіне қосамыз.
-        # - Егер белсенді сұрақтың мәтіні жүріп жатса (нұсқаларға дейін), сол сұраққа тіркейміз.
+        # Тек суреттен тұратын параграф / кесте ұяшығы:
         if not text and para_images:
             if len(current_options) > 0:
                 save_current_question()
@@ -155,7 +222,6 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
         is_option_line = bool(re.search(r"(?:^|\s)[A-E]\)", norm_text))
 
         if is_option_line:
-            # Егер сұрақ мәтінсіз тек суреттен тұрса (pending_images -> current_question_images)
             if len(current_options) == 0 and pending_images:
                 current_question_images.extend(pending_images)
                 pending_images.clear()
@@ -183,7 +249,6 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
                     start_idx = matches[i].end()
                     end_idx = matches[i + 1].start() if i + 1 < len(matches) else len(norm_text)
                     opt_text = norm_text[start_idx:end_idx].strip()
-                    # Нұсқа соңындағы маркерлерді (* немесе +) тексеру
                     if opt_text.endswith("*") or opt_text.endswith("+"):
                         opt_text = opt_text[:-1].rstrip()
                         if letter not in current_bold_correct:
@@ -207,9 +272,7 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
         match = re.match(r"^\d+[\.\)]\s*(.*)", text)
         if match:
             clean_text = match.group(1).strip()
-            if len(current_options) == 0:
-                # Нөмірленген сұрақ алдындағы кездейсоқ тақырып мәтінін тазалаймыз,
-                # бірақ осы сұрақтың үстінде тұрған суреттерді сақтап қаламыз.
+            if len(current_options) == 0 and not current_is_numbered:
                 current_question_text.clear()
             if pending_images:
                 current_question_images.extend(pending_images)
@@ -217,6 +280,7 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
             if para_images:
                 current_question_images.extend(para_images)
             has_active_question = True
+            current_is_numbered = True
             if clean_text:
                 current_question_text.append(clean_text)
         else:
