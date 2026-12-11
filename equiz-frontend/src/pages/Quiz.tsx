@@ -409,19 +409,22 @@ const Quiz: React.FC = () => {
             </div>
           </div>
 
-          <h2 className="eq-q-text">{currentItem.payload.question}</h2>
-
           {currentItem.payload.images && currentItem.payload.images.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, marginBottom: 18 }}>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, marginBottom: 16 }}>
               {currentItem.payload.images.map((src, imgIdx) => (
                 <img
                   key={imgIdx}
                   src={resolveAssetUrl(src)}
                   alt={`Сұрақ суреті ${imgIdx + 1}`}
-                  style={{ maxWidth: '100%', maxHeight: 360, borderRadius: 12, border: '1px solid #e2e8f0', objectFit: 'contain' }}
+                  className="max-h-72 object-contain rounded-lg"
+                  style={{ maxWidth: '100%', maxHeight: '18rem', borderRadius: '0.5rem', border: '1px solid #e2e8f0', objectFit: 'contain' }}
                 />
               ))}
             </div>
+          )}
+
+          {currentItem.payload.question && (
+            <h2 className="eq-q-text">{currentItem.payload.question}</h2>
           )}
 
           <div className="eq-options">

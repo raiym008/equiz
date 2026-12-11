@@ -298,19 +298,22 @@ const Result: React.FC = () => {
               </span>
             </div>
 
-            <p className="equiz-question-text">{item.question}</p>
-
             {item.images && item.images.length > 0 && (
-              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 14 }}>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, marginBottom: 12 }}>
                 {item.images.map((src, imgIdx) => (
                   <img
                     key={imgIdx}
                     src={resolveAssetUrl(src)}
                     alt={`Сұрақ суреті ${imgIdx + 1}`}
-                    style={{ maxWidth: '100%', maxHeight: 260, borderRadius: 10, border: '1px solid #e2e8f0', objectFit: 'contain' }}
+                    className="max-h-72 object-contain rounded-lg"
+                    style={{ maxWidth: '100%', maxHeight: '18rem', borderRadius: '0.5rem', border: '1px solid #e2e8f0', objectFit: 'contain' }}
                   />
                 ))}
               </div>
+            )}
+
+            {item.question && (
+              <p className="equiz-question-text">{item.question}</p>
             )}
 
             <div className="equiz-options-list">

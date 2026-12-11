@@ -72,12 +72,21 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
   const [editDraft, setEditDraft] = useState('');
   const [isDragging, setIsDragging] = useState(false);
   const [parsing, setParsing] = useState(false);
+  const [uploadingImgIdx, setUploadingImgIdx] = useState<number | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
+  const MAX_DOCX_BYTES = 512 * 1024; // 0.5 MB
+  const MAX_RAW_IMAGE_BYTES = 5 * 1024 * 1024; // 5 MB raw input (compressed <= 0.5 MB on backend)
+
   const processFile = async (file: File) => {
     setError(null);
+    if (file.size > MAX_DOCX_BYTES) {
+      setError('Файл көлемі 0.5 МБ-тан аспауы керек');
+      if (fileRef.current) fileRef.current.value = '';
+      return;
+    }
     setParsing(true);
     try {
       const parsed = await testService.parseDocxFile(file);
@@ -86,7 +95,8 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
         const isBlank =
           prev.length === 1 &&
           prev[0].item_type === 'mcq' &&
-          !prev[0].payload.question.trim();
+          !prev[0].payload.question.trim() &&
+          !(prev[0].payload.images && prev[0].payload.images.length > 0);
         return isBlank ? parsed : [...prev, ...parsed];
       });
     } catch (err) {
@@ -95,6 +105,54 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
       setParsing(false);
       if (fileRef.current) fileRef.current.value = '';
     }
+  };
+
+  const handleImageUpload = async (idx: number, file: File, replaceAt?: number) => {
+    setError(null);
+    if (!file.type.startsWith('image/')) {
+      setError('Тек сурет файлын (PNG, JPG, WEBP) таңдаңыз');
+      return;
+    }
+    if (file.size > MAX_RAW_IMAGE_BYTES) {
+      setError('Бастапқы сурет көлемі 5 МБ-тан аспауы керек');
+      return;
+    }
+    setUploadingImgIdx(idx);
+    try {
+      const { url } = await testService.uploadImage(file);
+      setItems((prev) =>
+        prev.map((it, i) => {
+          if (i !== idx || it.item_type !== 'mcq') return it;
+          const existing = [...(it.payload.images ?? [])];
+          if (typeof replaceAt === 'number' && replaceAt >= 0 && replaceAt < existing.length) {
+            existing[replaceAt] = url;
+          } else {
+            existing.push(url);
+          }
+          return {
+            ...it,
+            payload: { ...it.payload, images: existing },
+          };
+        })
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Суретті жүктеу сәтсіз аяқталды');
+    } finally {
+      setUploadingImgIdx(null);
+    }
+  };
+
+  const removeImage = (idx: number, imgIdx: number) => {
+    setItems((prev) =>
+      prev.map((it, i) => {
+        if (i !== idx || it.item_type !== 'mcq') return it;
+        const nextImages = (it.payload.images ?? []).filter((_, j) => j !== imgIdx);
+        return {
+          ...it,
+          payload: { ...it.payload, images: nextImages },
+        };
+      })
+    );
   };
 
   const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -189,8 +247,9 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
     for (let i = 0; i < items.length; i++) {
       const it = items[i];
       if (it.item_type === 'mcq') {
-        if (!it.payload.question.trim()) {
-          setError(`#${i + 1} сұрақтың мәтінін жазыңыз.`);
+        const hasImages = Boolean(it.payload.images && it.payload.images.length > 0);
+        if (!it.payload.question.trim() && !hasImages) {
+          setError(`#${i + 1} сұрақтың мәтінін жазыңыз немесе сурет қосыңыз.`);
           return;
         }
         if ((Object.values(it.payload.options) as string[]).some((v: string) => !v.trim())) {
@@ -567,6 +626,73 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
           cursor: pointer;
         }
         .eq-ce-pts.active { background: #fef3c7; border-color: #fcd34d; color: #b45309; }
+        .eq-ce-img-btn {
+          display: inline-flex;
+          align-items: center;
+          gap: 5px;
+          border: 1px solid #bfdbfe;
+          background: #eff6ff;
+          color: #1d4ed8;
+          font-size: 0.75rem;
+          font-weight: 600;
+          padding: 3px 9px;
+          border-radius: 7px;
+          cursor: pointer;
+          transition: all 0.14s ease;
+        }
+        .eq-ce-img-btn:hover { background: #dbeafe; border-color: #93c5fd; }
+        .eq-ce-img-btn.busy { opacity: 0.65; pointer-events: none; }
+        .eq-ce-spin {
+          width: 12px;
+          height: 12px;
+          border: 2px solid #93c5fd;
+          border-top-color: #1d4ed8;
+          border-radius: 999px;
+          animation: eq-spin 0.7s linear infinite;
+        }
+        @keyframes eq-spin { to { transform: rotate(360deg); } }
+        .eq-ce-img-above {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 10px;
+          margin-bottom: 10px;
+        }
+        .eq-ce-img-box {
+          position: relative;
+          display: inline-flex;
+          flex-direction: column;
+          align-items: center;
+          background: #f8fafc;
+          border: 1px solid #e2e8f0;
+          border-radius: 10px;
+          padding: 8px;
+          max-width: 100%;
+        }
+        .eq-ce-img-preview {
+          max-height: 18rem;
+          max-width: 100%;
+          object-fit: contain;
+          border-radius: 0.5rem;
+          display: block;
+        }
+        .eq-ce-img-actions {
+          display: flex;
+          gap: 6px;
+          margin-top: 7px;
+        }
+        .eq-ce-img-act {
+          font-size: 0.72rem;
+          font-weight: 600;
+          padding: 3px 8px;
+          border-radius: 6px;
+          border: 1px solid #cbd5e1;
+          background: #ffffff;
+          color: #334155;
+          cursor: pointer;
+        }
+        .eq-ce-img-act:hover { background: #f1f5f9; }
+        .eq-ce-img-act.danger { border-color: #fecaca; color: #dc2626; background: #fef2f2; }
+        .eq-ce-img-act.danger:hover { background: #fee2e2; }
         .eq-ce-del {
           border: none;
           background: transparent;
@@ -759,7 +885,7 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
                   {parsing ? 'Сұрақтар талдануда...' : 'Word (.docx) файлы дайын ба?'}
                 </p>
                 <p className="eq-ce-import-sub">
-                  Файлды осында тастаңыз — сұрақтар 2 секундта өзі жиналады
+                  Файлды осында тастаңыз (макс. 0.5 МБ) — сұрақтар мен суреттер өзі жиналады
                 </p>
               </div>
             </div>
@@ -786,16 +912,49 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
 
                   <div className="eq-ce-tools">
                     {item.item_type === 'mcq' && (
-                      <button
-                        type="button"
-                        className={`eq-ce-pts ${item.points === 2 ? 'active' : ''}`}
-                        onClick={() =>
-                          updateItem(idx, { ...item, points: item.points === 1 ? 2 : 1 })
-                        }
-                        title="Ұпай санын ауыстыру"
-                      >
-                        {item.points} ұпай
-                      </button>
+                      <>
+                        <label
+                          className={`eq-ce-img-btn ${uploadingImgIdx === idx ? 'busy' : ''}`}
+                          title="Компьютерден сурет қосу"
+                        >
+                          <input
+                            type="file"
+                            accept="image/png,image/jpeg,image/webp,image/*"
+                            style={{ display: 'none' }}
+                            disabled={uploadingImgIdx !== null}
+                            onChange={(e) => {
+                              const f = e.target.files?.[0];
+                              e.target.value = '';
+                              if (f) handleImageUpload(idx, f);
+                            }}
+                          />
+                          {uploadingImgIdx === idx ? (
+                            <>
+                              <span className="eq-ce-spin" />
+                              <span>Жүктелуде...</span>
+                            </>
+                          ) : (
+                            <>
+                              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2">
+                                <rect x="3" y="3" width="18" height="18" rx="3" />
+                                <circle cx="8.5" cy="8.5" r="1.5" />
+                                <path d="M21 15l-5-5L5 21" />
+                              </svg>
+                              <span>Сурет қосу</span>
+                            </>
+                          )}
+                        </label>
+                        <button
+                          type="button"
+                          className={`eq-ce-pts ${item.points === 2 ? 'active' : ''}`}
+                          onClick={() =>
+                            updateItem(idx, { ...item, points: item.points === 1 ? 2 : 1 })
+                          }
+                          title="Ұпай санын ауыстыру"
+                        >
+                          {item.points} ұпай
+                        </button>
+                      </>
                     )}
                     <button
                       type="button"
@@ -811,6 +970,43 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
 
                 {item.item_type === 'mcq' ? (
                   <div>
+                    {item.payload.images && item.payload.images.length > 0 && (
+                      <div className="eq-ce-img-above">
+                        {item.payload.images.map((src, imgIdx) => (
+                          <div key={imgIdx} className="eq-ce-img-box">
+                            <img
+                              src={resolveAssetUrl(src)}
+                              alt={`Сұрақ суреті ${imgIdx + 1}`}
+                              className="eq-ce-img-preview max-h-72 object-contain rounded-lg"
+                            />
+                            <div className="eq-ce-img-actions">
+                              <label className="eq-ce-img-act">
+                                <input
+                                  type="file"
+                                  accept="image/png,image/jpeg,image/webp,image/*"
+                                  style={{ display: 'none' }}
+                                  disabled={uploadingImgIdx !== null}
+                                  onChange={(e) => {
+                                    const f = e.target.files?.[0];
+                                    e.target.value = '';
+                                    if (f) handleImageUpload(idx, f, imgIdx);
+                                  }}
+                                />
+                                Ауыстыру
+                              </label>
+                              <button
+                                type="button"
+                                className="eq-ce-img-act danger"
+                                onClick={() => removeImage(idx, imgIdx)}
+                              >
+                                Өшіру ✕
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     <textarea
                       className="eq-ce-q"
                       rows={2}
@@ -823,19 +1019,6 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
                         })
                       }
                     />
-
-                    {item.payload.images && item.payload.images.length > 0 && (
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, margin: '10px 0 12px' }}>
-                        {item.payload.images.map((src, imgIdx) => (
-                          <img
-                            key={imgIdx}
-                            src={resolveAssetUrl(src)}
-                            alt={`Сұрақ суреті ${imgIdx + 1}`}
-                            style={{ maxWidth: '100%', maxHeight: 240, borderRadius: 10, border: '1px solid #e2e8f0', objectFit: 'contain' }}
-                          />
-                        ))}
-                      </div>
-                    )}
 
                     <div className="eq-ce-hint">
                       1× басу — дұрыс жауап · 2× басу — мәтінді өңдеу

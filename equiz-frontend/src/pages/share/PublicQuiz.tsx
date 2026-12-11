@@ -1236,18 +1236,21 @@ const PublicQuiz: React.FC = () => {
               <span className="pq-q-counter">
                 {currentQuestionIndex + 1} / {totalQuestions}
               </span>
-              <h2 className="pq-q-text">{currentItem.payload.question}</h2>
               {currentItem.payload.images && currentItem.payload.images.length > 0 && (
-                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, marginTop: 14 }}>
+                <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, marginBottom: 14 }}>
                   {currentItem.payload.images.map((src, imgIdx) => (
                     <img
                       key={imgIdx}
                       src={resolveAssetUrl(src)}
                       alt={`Сұрақ суреті ${imgIdx + 1}`}
-                      style={{ maxWidth: '100%', maxHeight: 340, borderRadius: 12, border: '1px solid #e2e8f0', objectFit: 'contain' }}
+                      className="max-h-72 object-contain rounded-lg"
+                      style={{ maxWidth: '100%', maxHeight: '18rem', borderRadius: '0.5rem', border: '1px solid #e2e8f0', objectFit: 'contain' }}
                     />
                   ))}
                 </div>
+              )}
+              {currentItem.payload.question && (
+                <h2 className="pq-q-text">{currentItem.payload.question}</h2>
               )}
               {currentItem.payload.is_multi && (
                 <div className="pq-multi-hint">
@@ -1463,9 +1466,6 @@ const PublicQuiz: React.FC = () => {
                     className="pq-q-card"
                     style={{ borderLeft: `4px solid ${q.is_correct ? '#10b981' : '#ef4444'}`, marginBottom: idx === result.details.length - 1 ? 0 : 12 }}
                   >
-                    <div style={{ fontWeight: 700, marginBottom: 8, fontSize: '0.98rem' }}>
-                      {idx + 1}. {q.question}
-                    </div>
                     {q.images && q.images.length > 0 && (
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginBottom: 10 }}>
                         {q.images.map((src, imgIdx) => (
@@ -1473,11 +1473,15 @@ const PublicQuiz: React.FC = () => {
                             key={imgIdx}
                             src={resolveAssetUrl(src)}
                             alt={`Сұрақ суреті ${imgIdx + 1}`}
-                            style={{ maxWidth: '100%', maxHeight: 240, borderRadius: 10, border: '1px solid #e2e8f0', objectFit: 'contain' }}
+                            className="max-h-72 object-contain rounded-lg"
+                            style={{ maxWidth: '100%', maxHeight: '18rem', borderRadius: '0.5rem', border: '1px solid #e2e8f0', objectFit: 'contain' }}
                           />
                         ))}
                       </div>
                     )}
+                    <div style={{ fontWeight: 700, marginBottom: 8, fontSize: '0.98rem' }}>
+                      {idx + 1}. {q.question}
+                    </div>
                     {Object.entries(q.options).map(([key, text]) => {
                       const isRight = q.correct_keys.includes(key);
                       const isPicked = q.selected_keys.includes(key);

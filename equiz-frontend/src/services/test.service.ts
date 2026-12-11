@@ -35,6 +35,12 @@ export const testService = {
     return api.post<StudyItemDraft[]>('/decks/parse', formData, { signal });
   },
 
+  uploadImage: (file: File, signal?: AbortSignal): Promise<{ url: string }> => {
+    const formData = new FormData();
+    formData.append('file', file);
+    return api.post<{ url: string }>('/upload-image', formData, { signal });
+  },
+
   getQuizSession: (deckId: string, signal?: AbortSignal): Promise<QuizSessionOut> =>
     api.get<QuizSessionOut>(`/decks/${deckId}/quiz`, { signal }),
 

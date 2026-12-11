@@ -1,5 +1,10 @@
+import io
 import os
+from PIL import Image
 import config
+
+MAX_R2_OBJECT_BYTES = config.MAX_IMAGE_R2_BYTES  # 512 * 1024 (0.5 MB)
+TARGET_WEBP_BYTES = 500 * 1024  # <= 500 KB compressed WEBP target
 
 
 def is_r2_configured() -> bool:
@@ -26,7 +31,42 @@ def _get_r2_client():
     )
 
 
+def compress_image_to_webp(
+    raw_bytes: bytes,
+    max_dim: int = 1000,
+    target_max_bytes: int = TARGET_WEBP_BYTES,
+) -> bytes:
+    """
+    Суретті макс. 1000px өлшеміне дейін кішірейтіп, WEBP форматына (сапасы 82 -> 40)
+    сығымдайды, нәтижесі қатаң түрде <= 500 КБ (0.5 МБ) болуын қамтамасыз етеді.
+    """
+    img = Image.open(io.BytesIO(raw_bytes))
+    if img.mode in ("RGBA", "LA", "P"):
+        img = img.convert("RGBA")
+    elif img.mode != "RGB":
+        img = img.convert("RGB")
+
+    if max(img.width, img.height) > max_dim:
+        img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+
+    data = b""
+    for quality in (82, 74, 66, 58, 50, 40):
+        out_buf = io.BytesIO()
+        img.save(out_buf, format="WEBP", quality=quality, method=4)
+        data = out_buf.getvalue()
+        if len(data) <= target_max_bytes:
+            return data
+
+    if len(data) <= MAX_R2_OBJECT_BYTES:
+        return data
+
+    raise ValueError("Сурет көлемі сығымдаудан кейін де 0.5 МБ-тан асып кетті")
+
+
 def upload_bytes(data: bytes, key: str, content_type: str) -> str:
+    if len(data) > MAX_R2_OBJECT_BYTES:
+        raise ValueError("Файл көлемі 0.5 МБ-тан аспауы керек")
+
     clean_key = key.lstrip("/")
     if not is_r2_configured():
         local_path = os.path.join(config.UPLOAD_DIR, clean_key)

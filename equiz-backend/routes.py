@@ -130,6 +130,53 @@ def submit_public_attempt(
 # 2. ӘКІМШІ / МҰҒАЛІМ ПАНЕЛІ МАРШРУТТАРЫ
 # =====================================================================
 
+ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
+ALLOWED_IMAGE_CONTENT_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
+
+
+@router.post(
+    "/upload-image",
+    dependencies=[Depends(require_admin)],
+)
+def upload_manual_image(file: UploadFile = File(...)):
+    if not file.filename:
+        raise HTTPException(status_code=400, detail="Сурет файлы таңдалмады")
+
+    ext = os.path.splitext(file.filename)[1].lower()
+    content_type = (file.content_type or "").lower()
+    if ext not in ALLOWED_IMAGE_EXTENSIONS and content_type not in ALLOWED_IMAGE_CONTENT_TYPES:
+        raise HTTPException(
+            status_code=400,
+            detail="Тек PNG, JPG, JPEG немесе WEBP форматындағы суретті жүктеңіз",
+        )
+
+    raw_bytes = file.file.read()
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Бос файлды жүктеу мүмкін емес")
+    if len(raw_bytes) > config.MAX_RAW_IMAGE_INPUT_BYTES:
+        raise HTTPException(
+            status_code=413,
+            detail="Бастапқы сурет көлемі 5 МБ-тан аспауы керек",
+        )
+
+    try:
+        webp_bytes = storage.compress_image_to_webp(raw_bytes)
+    except ValueError as ve:
+        raise HTTPException(status_code=413, detail=str(ve))
+    except Exception:
+        raise HTTPException(status_code=400, detail="Сурет файлын оқу мүмкін болмады")
+
+    try:
+        key = f"manual/images/{uuid.uuid4().hex}.webp"
+        url = storage.upload_bytes(webp_bytes, key, "image/webp")
+    except ValueError as ve:
+        raise HTTPException(status_code=413, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Суретті сақтау қатесі: {str(e)}")
+
+    return {"url": url}
+
+
 @router.post(
     "/decks/parse",
     response_model=list[StudyItemCreate],
@@ -139,14 +186,12 @@ def parse_deck_file(response: Response, file: UploadFile = File(...)):
     if not file.filename or not file.filename.lower().endswith(".docx"):
         raise HTTPException(status_code=400, detail="Тек .docx форматындағы файлды жүктеңіз")
 
-    # Файл өлшемін тексеру
-    file.file.seek(0, os.SEEK_END)
-    size_bytes = file.file.tell()
-    file.file.seek(0)
-    if size_bytes > config.MAX_UPLOAD_SIZE_MB * 1024 * 1024:
+    # Файл өлшемін тексеру (қатаң 0.5 МБ = 512 КБ шектеу)
+    raw_bytes = file.file.read()
+    if len(raw_bytes) > config.MAX_DOCX_SIZE_BYTES:
         raise HTTPException(
             status_code=413,
-            detail=f"Файл өлшемі {config.MAX_UPLOAD_SIZE_MB} МБ-тан аспауы керек",
+            detail="Файл көлемі 0.5 МБ-тан аспауы керек",
         )
 
     base_name = os.path.basename(file.filename)
@@ -155,7 +200,6 @@ def parse_deck_file(response: Response, file: UploadFile = File(...)):
     draft_deck_id = str(uuid.uuid4())
 
     try:
-        raw_bytes = file.file.read()
         with open(file_path, "wb") as buffer:
             buffer.write(raw_bytes)
         source_url = storage.upload_bytes(
@@ -166,6 +210,10 @@ def parse_deck_file(response: Response, file: UploadFile = File(...)):
         parsed_items = parse_universal_equiz(file_path, deck_id=draft_deck_id)
         response.headers["X-Source-File-Url"] = source_url
         response.headers["X-Source-File-Name"] = base_name
+    except ValueError as ve:
+        raise HTTPException(status_code=413, detail=str(ve))
+    except HTTPException:
+        raise
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Файлды талдау қатесі: {str(e)}")
     finally:

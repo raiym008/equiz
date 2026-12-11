@@ -48,5 +48,8 @@ SECRET_KEY = os.getenv("SECRET_KEY", "change-this-secret-key-in-production")
 # Production-да орнатсаңыз — әкімші маршруттары X-Admin-Key талап етеді
 ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "")
 
-MAX_UPLOAD_SIZE_MB = int(os.getenv("MAX_UPLOAD_SIZE_MB", "10"))
+MAX_UPLOAD_SIZE_MB = float(os.getenv("MAX_UPLOAD_SIZE_MB", "0.5"))
+MAX_DOCX_SIZE_BYTES = 512 * 1024  # 0.5 MB strict cap
+MAX_IMAGE_R2_BYTES = 512 * 1024  # 0.5 MB strict cap on R2 image objects
+MAX_RAW_IMAGE_INPUT_BYTES = 5 * 1024 * 1024  # 5 MB raw upload input before WEBP compression
 SUBMIT_GRACE_SECONDS = int(os.getenv("SUBMIT_GRACE_SECONDS", "15"))
