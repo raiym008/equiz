@@ -31,13 +31,59 @@ _MC_ALT_CONTENT = "{http://schemas.openxmlformats.org/markup-compatibility/2006}
 _MC_CHOICE = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Choice"
 _MC_FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
 
-# Platonus / Univer стиліндегі тегтерді (соның ішінде теру қателерін: <quetion>, <variaht>, ,variant>, <variant ) тану
-_Q_TAG_RE = re.compile(r"^\s*[<,]\s*que[a-z]*on\s*[>\s]?\s*(.*)", re.IGNORECASE)
+# Platonus / Univer стиліндегі тегтерді (соның ішінде теру қателерін: <quetion>, question>, <variaht>, ,variant>, <variant ) тану
+_Q_TAG_RE = re.compile(r"^\s*(?:[<,]\s*que[a-z]*on\s*[>\s]?|que[a-z]*on\s*>)\s*(.*)", re.IGNORECASE)
 _V_TAG_RE = re.compile(r"^\s*[<,]\s*var[a-z]*nt\s*[>\s]?\s*(.*)", re.IGNORECASE)
+_V_INLINE_SPLIT_RE = re.compile(r"(?=[<,]\s*var[a-z]*nt\s*>)", re.IGNORECASE)
+_OPT_LEADING_V_TAG_RE = re.compile(
+    r"^([A-Ea-eА-Еа-еБбВвДд]\)\s*)[<,]\s*var[a-z]*nt\s*>\s*",
+    re.IGNORECASE,
+)
 
 # Нүктемен нөмірленген сұрақтар ("1. ...", "154. ...") мен бөлім тақырыптарын ("1 Қаржының мәні...") ажырату
 _DOT_NUMBERED_Q_RE = re.compile(r"^\d+[\.\)]\s*(.*)")
 _SECTION_HEADER_RE = re.compile(r"^\d+\s+[А-ЯӘІҢҒҮҰҚӨҺA-Z]")
+
+# Кириллица мен кіші әріпті нұсқа белгілерін стандартты латын A-E әріптеріне сәйкестендіру
+_OPT_LETTER_MAP = {
+    "A": "A", "a": "A", "А": "A", "а": "A",
+    "B": "B", "b": "B", "В": "B", "в": "B", "Б": "B", "б": "B",
+    "C": "C", "c": "C", "С": "C", "с": "C",
+    "D": "D", "d": "D", "Д": "D", "д": "D",
+    "E": "E", "e": "E", "Е": "E", "е": "E",
+}
+_OPT_NORM_RE = re.compile(r"(^|\s)([A-Ea-eА-Еа-еБбВвДд])\)")
+
+
+def _normalize_option_letters(text: str) -> str:
+    """
+    Жол басындағы немесе бос орыннан кейінгі нұсқа әріптерін (а), б), с), д), е), А), В), Д) т.б.)
+    мәтін ұзындығын өзгертпей стандартты A)-E) форматына келтіреді.
+    """
+    return _OPT_NORM_RE.sub(
+        lambda m: m.group(1) + _OPT_LETTER_MAP.get(m.group(2), m.group(2).upper()) + ")",
+        text,
+    )
+
+
+def _split_inline_variant_tags(text: str) -> list[str]:
+    """
+    Бір параграф ішінде жабысып тұрған <variant> тегтерін жеке жолдарға бөледі.
+    Мысалы: "109. Сұрақ:<variant>A<variant>B" -> ["109. Сұрақ:", "<variant>A", "<variant>B"]
+    Ал "д) <variant>Мәтін" түріндегі артық тегті тазалайды.
+    """
+    cleaned = _OPT_LEADING_V_TAG_RE.sub(r"\1", text)
+    parts = [p.strip() for p in _V_INLINE_SPLIT_RE.split(cleaned) if p.strip()]
+    return parts if parts else [cleaned]
+
+
+def _next_available_letter(options: dict[str, str]) -> str | None:
+    """Қолданылмаған келесі латын әрпін (A-Z) қайтарады."""
+    for idx in range(26):
+        cand = chr(ord("A") + idx)
+        if cand not in options:
+            return cand
+    return None
 
 
 def _run_is_marked(run) -> bool:
@@ -156,9 +202,9 @@ def _extract_paragraph_images(paragraph: Paragraph, doc: Document, deck_id: str)
 def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[dict]:
     """
     Әмбебап eQuiz парсері. Мына форматтарды қолдайды:
-    1) Стандартты нөмірленген тесттер (1. Сұрақ ... A) ... B) ... Дұрыс жауап: A немесе қалың шрифт)
+    1) Стандартты нөмірленген тесттер (1. Сұрақ ... A)/а) ... B)/б) ... Дұрыс жауап: A немесе қалың шрифт)
     2) Кесте ішінде орналасқан сұрақтар мен суреттер
-    3) <question> / <variant> тегтерімен берілген тесттер (бірінші <variant> дұрыс жауап ретінде алынады)
+    3) <question> / question> / <variant> тегтерімен берілген тесттер (соның ішінде бір жолдағы <variant> тегтері)
     """
     doc = Document(file_path)
     target_deck_id = deck_id or str(uuid.uuid4())
@@ -210,14 +256,14 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
 
     for paragraph in _iter_body_paragraphs(doc.element.body, doc):
         raw_text = paragraph.text
-        text = raw_text.strip()
+        full_text = raw_text.strip()
         para_images = _extract_paragraph_images(paragraph, doc, target_deck_id)
 
-        if not text and not para_images:
+        if not full_text and not para_images:
             continue
 
         # Тек суреттен тұратын параграф / кесте ұяшығы
-        if not text and para_images:
+        if not full_text and para_images:
             if len(current_options) > 0:
                 save_current_question()
                 pending_images.extend(para_images)
@@ -227,138 +273,148 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
                 current_question_images.extend(para_images)
             continue
 
-        # 0. <question> және <variant> тег форматын тексеру
-        q_tag_match = _Q_TAG_RE.match(text)
-        if q_tag_match:
-            if len(current_options) > 0 or has_active_question:
-                save_current_question()
-            if pending_images:
-                current_question_images.extend(pending_images)
-                pending_images.clear()
-            if para_images:
-                current_question_images.extend(para_images)
-            has_active_question = True
-            current_is_tag_mode = True
-            q_body = q_tag_match.group(1).strip()
-            if q_body:
-                current_question_text.append(q_body)
-            continue
+        # Бір параграфта жабысып тұрған <variant> тегтері болса, бөліп оқимыз
+        sub_lines = _split_inline_variant_tags(full_text)
 
-        v_tag_match = _V_TAG_RE.match(text)
-        if v_tag_match:
-            if len(current_options) == 0 and pending_images:
-                current_question_images.extend(pending_images)
-                pending_images.clear()
+        for sub_idx, text in enumerate(sub_lines):
+            cur_images = para_images if sub_idx == 0 else []
+
+            # 0. <question> / question> және <variant> тег форматын тексеру
+            q_tag_match = _Q_TAG_RE.match(text)
+            if q_tag_match:
+                if len(current_options) > 0 or has_active_question:
+                    save_current_question()
+                if pending_images:
+                    current_question_images.extend(pending_images)
+                    pending_images.clear()
+                if cur_images:
+                    current_question_images.extend(cur_images)
                 has_active_question = True
-
-            opt_idx = len(current_options)
-            if opt_idx < 26:
-                letter = chr(ord("A") + opt_idx)
-                opt_text = v_tag_match.group(1).strip()
-                current_options[letter] = opt_text
-                # <variant> форматында бірінші нұсқа ("A") әрқашан дұрыс жауап болып есептеледі
-                if opt_idx == 0 and not current_correct:
-                    current_correct = letter
-            continue
-
-        # 1. "Дұрыс жауап:" жолын анықтау (сұрақ блогын аяқтайды)
-        if text.lower().startswith("дұрыс жауап"):
-            if len(current_options) > 0:
-                raw_ans = text.split(":", 1)[-1].strip().upper()
-                cyr_map = str.maketrans("АВСДЕ", "ABCDE")
-                ans = raw_ans.translate(cyr_map)
-                if len(ans) >= 1 and ans[0] in "ABCDE":
-                    current_correct = ans[0]
-                save_current_question()
-            if para_images:
-                pending_images.extend(para_images)
-            continue
-
-        # Кириллица мен латын әріптерін нормализациялау (мысалы, А) -> A), Д) -> D))
-        norm_text = text
-        for cyr, lat in zip("АВСДЕТР", "ABCDETP"):
-            norm_text = norm_text.replace(cyr + ")", lat + ")")
-
-        # 2. Жолдың "A) B) C) D) E)" жауап нұсқалары екенін тексеру
-        is_option_line = bool(re.search(r"(?:^|\s)[A-E]\)", norm_text))
-
-        if is_option_line:
-            if len(current_options) == 0 and pending_images:
-                current_question_images.extend(pending_images)
-                pending_images.clear()
-                has_active_question = True
-
-            lead_ws = len(raw_text) - len(raw_text.lstrip())
-            run_spans: list[tuple[int, int, str, bool]] = []
-            cursor = 0
-            for run in paragraph.runs:
-                r_len = len(run.text)
-                if r_len > 0:
-                    run_spans.append(
-                        (cursor - lead_ws, cursor + r_len - lead_ws, run.text, _run_is_marked(run))
-                    )
-                    cursor += r_len
-
-            if "A)" not in norm_text and bool(re.search(r"(?:^|\s)B\)", norm_text)) and len(current_options) == 0:
-                parts = re.split(r"\s*B\)", norm_text, maxsplit=1)
-                current_options["A"] = parts[0].strip()
-                norm_text = "B)" + parts[1]
-
-            matches = list(re.finditer(r"([A-E])\)", norm_text))
-            if matches:
-                for i in range(len(matches)):
-                    letter = matches[i].group(1)
-                    opt_start = matches[i].start()
-                    start_idx = matches[i].end()
-                    end_idx = matches[i + 1].start() if i + 1 < len(matches) else len(norm_text)
-                    opt_text = norm_text[start_idx:end_idx].strip()
-
-                    if opt_text.endswith("*") or opt_text.endswith("+"):
-                        opt_text = opt_text[:-1].rstrip()
-                        if letter not in current_bold_correct:
-                            current_bold_correct.append(letter)
-
-                    current_options[letter] = opt_text
-
-                    for r_start, r_end, r_txt, marked in run_spans:
-                        if marked and r_end > opt_start and r_start < end_idx:
-                            ov_start = max(0, opt_start - r_start)
-                            ov_end = min(len(r_txt), end_idx - r_start)
-                            if r_txt[ov_start:ov_end].strip():
-                                if letter not in current_bold_correct:
-                                    current_bold_correct.append(letter)
-                                break
-            continue
-
-        # 3. Сұрақ мәтіні басталды
-        if len(current_options) > 0:
-            save_current_question()
-
-        dot_match = _DOT_NUMBERED_Q_RE.match(text)
-        if dot_match:
-            clean_text = dot_match.group(1).strip()
-            if len(current_options) == 0 and not current_is_numbered and not current_is_tag_mode:
-                current_question_text.clear()
-            if pending_images:
-                current_question_images.extend(pending_images)
-                pending_images.clear()
-            if para_images:
-                current_question_images.extend(para_images)
-            has_active_question = True
-            current_is_numbered = True
-            if clean_text:
-                current_question_text.append(clean_text)
-        else:
-            # Бөлім тақырыбы ("1 Қаржының мәні...", "2 Қаржы жүйесі") сұрақ мәтініне қосылмауы керек
-            if _SECTION_HEADER_RE.match(text) and not has_active_question:
+                current_is_tag_mode = True
+                q_body = q_tag_match.group(1).strip()
+                if q_body:
+                    current_question_text.append(q_body)
                 continue
-            if pending_images:
-                current_question_images.extend(pending_images)
-                pending_images.clear()
-            if para_images:
-                current_question_images.extend(para_images)
-            has_active_question = True
-            current_question_text.append(text)
+
+            v_tag_match = _V_TAG_RE.match(text)
+            if v_tag_match:
+                if len(current_options) == 0 and pending_images:
+                    current_question_images.extend(pending_images)
+                    pending_images.clear()
+                    has_active_question = True
+
+                letter = _next_available_letter(current_options)
+                if letter is not None:
+                    opt_text = v_tag_match.group(1).strip()
+                    is_first_opt = len(current_options) == 0
+                    current_options[letter] = opt_text
+                    # <variant> форматында бірінші нұсқа ("A") әрқашан дұрыс жауап болып есептеледі
+                    if is_first_opt and not current_correct:
+                        current_correct = letter
+                continue
+
+            # 1. "Дұрыс жауап:" жолын анықтау (сұрақ блогын аяқтайды)
+            if text.lower().startswith("дұрыс жауап"):
+                if len(current_options) > 0:
+                    raw_ans = text.split(":", 1)[-1].strip().upper()
+                    cyr_map = str.maketrans("АБВСДЕ", "ABBCDE")
+                    ans = raw_ans.translate(cyr_map)
+                    if len(ans) >= 1 and ans[0] in "ABCDE":
+                        current_correct = ans[0]
+                    save_current_question()
+                if cur_images:
+                    pending_images.extend(cur_images)
+                continue
+
+            # Кириллица мен кіші әріптерді нормализациялау (мысалы, а) -> A), б) -> B), Д) -> D))
+            norm_text = _normalize_option_letters(text)
+
+            # 2. Жолдың "A) B) C) D) E)" жауап нұсқалары екенін тексеру
+            is_option_line = bool(re.search(r"(?:^|\s)[A-E]\)", norm_text))
+
+            if is_option_line:
+                if len(current_options) == 0 and pending_images:
+                    current_question_images.extend(pending_images)
+                    pending_images.clear()
+                    has_active_question = True
+
+                run_spans: list[tuple[int, int, str, bool]] = []
+                if sub_idx == 0:
+                    lead_ws = len(raw_text) - len(raw_text.lstrip())
+                    cursor = 0
+                    for run in paragraph.runs:
+                        r_len = len(run.text)
+                        if r_len > 0:
+                            run_spans.append(
+                                (cursor - lead_ws, cursor + r_len - lead_ws, run.text, _run_is_marked(run))
+                            )
+                            cursor += r_len
+
+                if "A)" not in norm_text and bool(re.search(r"(?:^|\s)B\)", norm_text)) and len(current_options) == 0:
+                    parts = re.split(r"\s*B\)", norm_text, maxsplit=1)
+                    current_options["A"] = parts[0].strip()
+                    norm_text = "B)" + parts[1]
+
+                matches = list(re.finditer(r"(?:^|\s)([A-E])\)", norm_text))
+                if matches:
+                    for i in range(len(matches)):
+                        raw_letter = matches[i].group(1)
+                        # Егер <variant> пен әріпті нұсқалар араласып келсе, бұрынғы нұсқаны өшірмей келесі бос әріпке қоямыз
+                        letter = raw_letter if raw_letter not in current_options else _next_available_letter(current_options)
+                        if letter is None:
+                            continue
+
+                        opt_start = matches[i].start(1)
+                        start_idx = matches[i].end()
+                        end_idx = matches[i + 1].start(1) if i + 1 < len(matches) else len(norm_text)
+                        opt_text = norm_text[start_idx:end_idx].strip()
+
+                        if opt_text.endswith("*") or opt_text.endswith("+"):
+                            opt_text = opt_text[:-1].rstrip()
+                            if letter not in current_bold_correct:
+                                current_bold_correct.append(letter)
+
+                        current_options[letter] = opt_text
+
+                        for r_start, r_end, r_txt, marked in run_spans:
+                            if marked and r_end > opt_start and r_start < end_idx:
+                                ov_start = max(0, opt_start - r_start)
+                                ov_end = min(len(r_txt), end_idx - r_start)
+                                if r_txt[ov_start:ov_end].strip():
+                                    if letter not in current_bold_correct:
+                                        current_bold_correct.append(letter)
+                                    break
+                continue
+
+            # 3. Сұрақ мәтіні басталды
+            if len(current_options) > 0:
+                save_current_question()
+
+            dot_match = _DOT_NUMBERED_Q_RE.match(text)
+            if dot_match:
+                clean_text = dot_match.group(1).strip()
+                if len(current_options) == 0 and not current_is_numbered and not current_is_tag_mode:
+                    current_question_text.clear()
+                if pending_images:
+                    current_question_images.extend(pending_images)
+                    pending_images.clear()
+                if cur_images:
+                    current_question_images.extend(cur_images)
+                has_active_question = True
+                current_is_numbered = True
+                if clean_text:
+                    current_question_text.append(clean_text)
+            else:
+                # Бөлім тақырыбы ("1 Қаржының мәні...", "2 Қаржы жүйесі") сұрақ мәтініне қосылмауы керек
+                if _SECTION_HEADER_RE.match(text) and not has_active_question:
+                    continue
+                if pending_images:
+                    current_question_images.extend(pending_images)
+                    pending_images.clear()
+                if cur_images:
+                    current_question_images.extend(cur_images)
+                has_active_question = True
+                current_question_text.append(text)
 
     save_current_question()
     return quiz_data
