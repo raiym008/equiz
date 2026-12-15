@@ -8,6 +8,7 @@ import storage
 
 logger = logging.getLogger("equiz.parser")
 
+# Word XML кеңістіктері мен тегтері
 _W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
 _W_P = f"{{{_W_NS}}}p"
 _W_TBL = f"{{{_W_NS}}}tbl"
@@ -16,6 +17,7 @@ _W_TC = f"{{{_W_NS}}}tc"
 _W_SDT = f"{{{_W_NS}}}sdt"
 _W_SDT_CONTENT = f"{{{_W_NS}}}sdtContent"
 
+# Суреттерге арналған XML тегтер мен атрибуттар
 _BLIP_TAG = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
 _VML_IMAGEDATA_TAG = "{urn:schemas-microsoft-com:vml}imagedata"
 
@@ -29,14 +31,25 @@ _MC_ALT_CONTENT = "{http://schemas.openxmlformats.org/markup-compatibility/2006}
 _MC_CHOICE = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Choice"
 _MC_FALLBACK = "{http://schemas.openxmlformats.org/markup-compatibility/2006}Fallback"
 
+# Platonus / Univer стиліндегі тегтерді (соның ішінде теру қателерін: <quetion>, <variaht>, ,variant>, <variant ) тану
+_Q_TAG_RE = re.compile(r"^\s*[<,]\s*que[a-z]*on\s*[>\s]?\s*(.*)", re.IGNORECASE)
+_V_TAG_RE = re.compile(r"^\s*[<,]\s*var[a-z]*nt\s*[>\s]?\s*(.*)", re.IGNORECASE)
+
+# Нүктемен нөмірленген сұрақтар ("1. ...", "154. ...") мен бөлім тақырыптарын ("1 Қаржының мәні...") ажырату
+_DOT_NUMBERED_Q_RE = re.compile(r"^\d+[\.\)]\s*(.*)")
+_SECTION_HEADER_RE = re.compile(r"^\d+\s+[А-ЯӘІҢҒҮҰҚӨҺA-Z]")
+
 
 def _run_is_marked(run) -> bool:
+    """Мәтін бөлігі (run) қалың шрифтпен, маркермен немесе түспен ерекшеленгенін тексереді."""
     if run.bold:
         return True
     if run.font.highlight_color is not None:
         return True
     if run.font.color is not None and run.font.color.rgb is not None:
-        if str(run.font.color.rgb).upper() != "FFFFFF":
+        rgb_hex = str(run.font.color.rgb).upper()
+        # Қара ("000000") және ақ ("FFFFFF") түстерді ерекшелеу деп санамаймыз
+        if rgb_hex not in ("FFFFFF", "000000"):
             return True
     return False
 
@@ -107,6 +120,7 @@ def _collect_image_rids(elem) -> list[str]:
 
 
 def _resolve_image_part(doc: Document, r_id: str):
+    """Relationship ID арқылы құжат ішіндегі сурет бөлігін табады."""
     part = doc.part.related_parts.get(r_id)
     if part is not None:
         return part
@@ -117,6 +131,7 @@ def _resolve_image_part(doc: Document, r_id: str):
 
 
 def _extract_paragraph_images(paragraph: Paragraph, doc: Document, deck_id: str) -> list[str]:
+    """Параграф ішіндегі барлық суреттерді WEBP-ке сығымдап, қоймаға (R2 / жергілікті) жүктейді."""
     urls: list[str] = []
     for r_id in _collect_image_rids(paragraph._element):
         img_part = _resolve_image_part(doc, r_id)
@@ -139,6 +154,12 @@ def _extract_paragraph_images(paragraph: Paragraph, doc: Document, deck_id: str)
 
 
 def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[dict]:
+    """
+    Әмбебап eQuiz парсері. Мына форматтарды қолдайды:
+    1) Стандартты нөмірленген тесттер (1. Сұрақ ... A) ... B) ... Дұрыс жауап: A немесе қалың шрифт)
+    2) Кесте ішінде орналасқан сұрақтар мен суреттер
+    3) <question> / <variant> тегтерімен берілген тесттер (бірінші <variant> дұрыс жауап ретінде алынады)
+    """
     doc = Document(file_path)
     target_deck_id = deck_id or str(uuid.uuid4())
     quiz_data: list[dict] = []
@@ -146,6 +167,7 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
     pending_images: list[str] = []
     has_active_question: bool = False
     current_is_numbered: bool = False
+    current_is_tag_mode: bool = False
     current_question_text: list[str] = []
     current_question_images: list[str] = []
     current_options: dict[str, str] = {}
@@ -153,9 +175,10 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
     current_bold_correct: list[str] = []
 
     def save_current_question() -> None:
-        nonlocal has_active_question, current_is_numbered
+        nonlocal has_active_question, current_is_numbered, current_is_tag_mode
         nonlocal current_question_text, current_question_images
         nonlocal current_options, current_correct, current_bold_correct
+
         if (current_question_text or current_question_images) and len(current_options) >= 2:
             correct_keys: list[str] = []
             if current_correct and current_correct in current_options:
@@ -164,6 +187,7 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
                 for k in current_bold_correct:
                     if k in current_options and k not in correct_keys:
                         correct_keys.append(k)
+
             quiz_data.append({
                 "item_type": "mcq",
                 "points": 1,
@@ -174,8 +198,10 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
                     "correct_keys": correct_keys,
                 },
             })
+
         has_active_question = False
         current_is_numbered = False
+        current_is_tag_mode = False
         current_question_text.clear()
         current_question_images.clear()
         current_options.clear()
@@ -186,10 +212,11 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
         raw_text = paragraph.text
         text = raw_text.strip()
         para_images = _extract_paragraph_images(paragraph, doc, target_deck_id)
+
         if not text and not para_images:
             continue
 
-        # Тек суреттен тұратын параграф / кесте ұяшығы:
+        # Тек суреттен тұратын параграф / кесте ұяшығы
         if not text and para_images:
             if len(current_options) > 0:
                 save_current_question()
@@ -200,7 +227,41 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
                 current_question_images.extend(para_images)
             continue
 
-        # 1. Дұрыс жауапты анықтау (сұрақ блогын аяқтайды)
+        # 0. <question> және <variant> тег форматын тексеру
+        q_tag_match = _Q_TAG_RE.match(text)
+        if q_tag_match:
+            if len(current_options) > 0 or has_active_question:
+                save_current_question()
+            if pending_images:
+                current_question_images.extend(pending_images)
+                pending_images.clear()
+            if para_images:
+                current_question_images.extend(para_images)
+            has_active_question = True
+            current_is_tag_mode = True
+            q_body = q_tag_match.group(1).strip()
+            if q_body:
+                current_question_text.append(q_body)
+            continue
+
+        v_tag_match = _V_TAG_RE.match(text)
+        if v_tag_match:
+            if len(current_options) == 0 and pending_images:
+                current_question_images.extend(pending_images)
+                pending_images.clear()
+                has_active_question = True
+
+            opt_idx = len(current_options)
+            if opt_idx < 26:
+                letter = chr(ord("A") + opt_idx)
+                opt_text = v_tag_match.group(1).strip()
+                current_options[letter] = opt_text
+                # <variant> форматында бірінші нұсқа ("A") әрқашан дұрыс жауап болып есептеледі
+                if opt_idx == 0 and not current_correct:
+                    current_correct = letter
+            continue
+
+        # 1. "Дұрыс жауап:" жолын анықтау (сұрақ блогын аяқтайды)
         if text.lower().startswith("дұрыс жауап"):
             if len(current_options) > 0:
                 raw_ans = text.split(":", 1)[-1].strip().upper()
@@ -213,12 +274,12 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
                 pending_images.extend(para_images)
             continue
 
-        # Кириллица мен латын әріптерін нормализациялау (Д -> D қосылды)
+        # Кириллица мен латын әріптерін нормализациялау (мысалы, А) -> A), Д) -> D))
         norm_text = text
         for cyr, lat in zip("АВСДЕТР", "ABCDETP"):
             norm_text = norm_text.replace(cyr + ")", lat + ")")
 
-        # 2. Жолдың "жауап нұсқалары" екенін тексеру
+        # 2. Жолдың "A) B) C) D) E)" жауап нұсқалары екенін тексеру
         is_option_line = bool(re.search(r"(?:^|\s)[A-E]\)", norm_text))
 
         if is_option_line:
@@ -233,7 +294,9 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
             for run in paragraph.runs:
                 r_len = len(run.text)
                 if r_len > 0:
-                    run_spans.append((cursor - lead_ws, cursor + r_len - lead_ws, run.text, _run_is_marked(run)))
+                    run_spans.append(
+                        (cursor - lead_ws, cursor + r_len - lead_ws, run.text, _run_is_marked(run))
+                    )
                     cursor += r_len
 
             if "A)" not in norm_text and bool(re.search(r"(?:^|\s)B\)", norm_text)) and len(current_options) == 0:
@@ -249,10 +312,12 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
                     start_idx = matches[i].end()
                     end_idx = matches[i + 1].start() if i + 1 < len(matches) else len(norm_text)
                     opt_text = norm_text[start_idx:end_idx].strip()
+
                     if opt_text.endswith("*") or opt_text.endswith("+"):
                         opt_text = opt_text[:-1].rstrip()
                         if letter not in current_bold_correct:
                             current_bold_correct.append(letter)
+
                     current_options[letter] = opt_text
 
                     for r_start, r_end, r_txt, marked in run_spans:
@@ -269,10 +334,10 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
         if len(current_options) > 0:
             save_current_question()
 
-        match = re.match(r"^\d+[\.\)]\s*(.*)", text)
-        if match:
-            clean_text = match.group(1).strip()
-            if len(current_options) == 0 and not current_is_numbered:
+        dot_match = _DOT_NUMBERED_Q_RE.match(text)
+        if dot_match:
+            clean_text = dot_match.group(1).strip()
+            if len(current_options) == 0 and not current_is_numbered and not current_is_tag_mode:
                 current_question_text.clear()
             if pending_images:
                 current_question_images.extend(pending_images)
@@ -284,6 +349,9 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
             if clean_text:
                 current_question_text.append(clean_text)
         else:
+            # Бөлім тақырыбы ("1 Қаржының мәні...", "2 Қаржы жүйесі") сұрақ мәтініне қосылмауы керек
+            if _SECTION_HEADER_RE.match(text) and not has_active_question:
+                continue
             if pending_images:
                 current_question_images.extend(pending_images)
                 pending_images.clear()
