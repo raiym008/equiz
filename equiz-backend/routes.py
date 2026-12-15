@@ -5,6 +5,7 @@ import uuid
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends, Header, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
+from urllib.parse import quote
 
 import config
 import storage
@@ -195,21 +196,26 @@ def parse_deck_file(response: Response, file: UploadFile = File(...)):
         )
 
     base_name = os.path.basename(file.filename)
-    safe_filename = f"{int(time.time())}_{base_name}"
-    file_path = os.path.join(config.UPLOAD_DIR, safe_filename)
+    ext = os.path.splitext(base_name)[1].lower()  # .docx
     draft_deck_id = str(uuid.uuid4())
+    safe_filename = f"{int(time.time())}_{draft_deck_id}{ext}"
+    file_path = os.path.join(config.UPLOAD_DIR, safe_filename)
 
     try:
         with open(file_path, "wb") as buffer:
             buffer.write(raw_bytes)
+        
+        # R2-ге тек ASCII кілтпен сақтаймыз (қазақша әріпсіз)
         source_url = storage.upload_bytes(
             raw_bytes,
-            f"decks/{draft_deck_id}/{base_name}",
+            f"decks/{draft_deck_id}/source{ext}",
             "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
         )
         parsed_items = parse_universal_equiz(file_path, deck_id=draft_deck_id)
+        
+        # Header-ге тек ASCII таңбаларды ғана жібереміз
         response.headers["X-Source-File-Url"] = source_url
-        response.headers["X-Source-File-Name"] = base_name
+        response.headers["X-Source-File-Name"] = quote(base_name)
     except ValueError as ve:
         raise HTTPException(status_code=413, detail=str(ve))
     except HTTPException:
