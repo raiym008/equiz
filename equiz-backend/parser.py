@@ -16,10 +16,12 @@ _W_TR = f"{{{_W_NS}}}tr"
 _W_TC = f"{{{_W_NS}}}tc"
 _W_SDT = f"{{{_W_NS}}}sdt"
 _W_SDT_CONTENT = f"{{{_W_NS}}}sdtContent"
+_W_TXBX_CONTENT = f"{{{_W_NS}}}txbxContent"
 _W_DEL = f"{{{_W_NS}}}del"
 
 # Суреттерге арналған XML тегтер мен атрибуттар
 _BLIP_TAG = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
+_SVG_BLIP_TAG = "{http://schemas.microsoft.com/office/drawing/2016/SVG/main}svgBlip"
 _VML_IMAGEDATA_TAG = "{urn:schemas-microsoft-com:vml}imagedata"
 _VML_FILL_TAG = "{urn:schemas-microsoft-com:vml}fill"
 
@@ -97,13 +99,15 @@ def _run_is_marked(run) -> bool:
 def _iter_body_paragraphs(container_elem, doc: Document) -> Iterator[Paragraph]:
     """
     Құжат денесіндегі барлық блоктарды (w:p параграфтар, w:tbl кестелердің
-    жолдары мен ұяшықтары, кірістірілген кестелер және w:sdt контент блоктары)
-    нақты құжат ретімен (document order) қайтарады.
+    жолдары мен ұяшықтары, кірістірілген кестелер, w:sdt контент блоктары
+    және w:txbxContent мәтін өрістері) нақты құжат ретімен қайтарады.
     """
     for child in container_elem:
         tag = child.tag
         if tag == _W_P:
             yield Paragraph(child, doc)
+            for txbx in child.iter(_W_TXBX_CONTENT):
+                yield from _iter_body_paragraphs(txbx, doc)
         elif tag == _W_TBL:
             for tr in child:
                 if tr.tag != _W_TR:
@@ -119,18 +123,18 @@ def _iter_body_paragraphs(container_elem, doc: Document) -> Iterator[Paragraph]:
 
 
 def _collect_image_rids(elem) -> list[str]:
-    """Параграф XML ағашынан барлық сурет relationship ID-лерін жинайды."""
+    """Параграф XML ағашынан барлық сурет relationship ID-лерін жинайды (мәтін өрістерін қайталамайды)."""
     rids: list[str] = []
     tag = elem.tag
 
-    if tag == _W_DEL:
+    if tag in (_W_DEL, _W_TXBX_CONTENT):
         return rids
 
-    if tag == _BLIP_TAG:
+    if tag in (_BLIP_TAG, _SVG_BLIP_TAG):
         r_id = elem.get(_R_EMBED) or elem.get(_R_LINK)
         if r_id:
             rids.append(r_id)
-        return rids
+            return rids
 
     if tag in (_VML_IMAGEDATA_TAG, _VML_FILL_TAG):
         r_id = elem.get(_R_ID) or elem.get(_R_PICT) or elem.get(_O_RELID)
