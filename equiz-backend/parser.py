@@ -202,6 +202,10 @@ def _extract_paragraph_images(paragraph: Paragraph, doc: Document, deck_id: str)
                     continue
                 except Exception:
                     pass
+            print(
+                f"[eQuiz Parser] Image error (rId={r_id}, content_type={content_type}): {type(exc).__name__}: {exc}",
+                flush=True,
+            )
             logger.warning(
                 "Skipping unconvertible embedded image (rId=%s, content_type=%s): %s",
                 r_id,
@@ -463,4 +467,6 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
                 current_question_text.append(seg_text)
 
     save_current_question()
+    total_imgs = sum(len(q["payload"].get("images", [])) for q in quiz_data)
+    print(f"[eQuiz Parser] Parsed {len(quiz_data)} questions, {total_imgs} images", flush=True)
     return quiz_data
