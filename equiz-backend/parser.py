@@ -16,10 +16,12 @@ _W_TR = f"{{{_W_NS}}}tr"
 _W_TC = f"{{{_W_NS}}}tc"
 _W_SDT = f"{{{_W_NS}}}sdt"
 _W_SDT_CONTENT = f"{{{_W_NS}}}sdtContent"
+_W_DEL = f"{{{_W_NS}}}del"
 
 # Суреттерге арналған XML тегтер мен атрибуттар
 _BLIP_TAG = "{http://schemas.openxmlformats.org/drawingml/2006/main}blip"
 _VML_IMAGEDATA_TAG = "{urn:schemas-microsoft-com:vml}imagedata"
+_VML_FILL_TAG = "{urn:schemas-microsoft-com:vml}fill"
 
 _R_EMBED = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed"
 _R_LINK = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}link"
@@ -121,13 +123,16 @@ def _collect_image_rids(elem) -> list[str]:
     rids: list[str] = []
     tag = elem.tag
 
+    if tag == _W_DEL:
+        return rids
+
     if tag == _BLIP_TAG:
         r_id = elem.get(_R_EMBED) or elem.get(_R_LINK)
         if r_id:
             rids.append(r_id)
         return rids
 
-    if tag == _VML_IMAGEDATA_TAG:
+    if tag in (_VML_IMAGEDATA_TAG, _VML_FILL_TAG):
         r_id = elem.get(_R_ID) or elem.get(_R_PICT) or elem.get(_O_RELID)
         if r_id:
             rids.append(r_id)
@@ -151,14 +156,22 @@ def _collect_image_rids(elem) -> list[str]:
     return rids
 
 
-def _resolve_image_part(doc: Document, r_id: str):
+def _resolve_image_part(doc: Document, r_id: str, paragraph: Paragraph | None = None):
     """Relationship ID арқылы құжат ішіндегі сурет бөлігін табады."""
-    part = doc.part.related_parts.get(r_id)
-    if part is not None:
-        return part
-    rel = doc.part.rels.get(r_id)
-    if rel is not None and not getattr(rel, "is_external", False):
-        return getattr(rel, "target_part", None)
+    parts_to_check = [doc.part]
+    if paragraph is not None and getattr(paragraph, "part", None) is not None:
+        if paragraph.part is not doc.part:
+            parts_to_check.insert(0, paragraph.part)
+
+    for owner_part in parts_to_check:
+        part = owner_part.related_parts.get(r_id)
+        if part is not None:
+            return part
+        rel = owner_part.rels.get(r_id)
+        if rel is not None and not getattr(rel, "is_external", False):
+            target = getattr(rel, "target_part", None)
+            if target is not None:
+                return target
     return None
 
 
@@ -166,15 +179,25 @@ def _extract_paragraph_images(paragraph: Paragraph, doc: Document, deck_id: str)
     """Параграф ішіндегі барлық суреттерді WEBP-ке сығымдап, қоймаға (R2 / жергілікті) жүктейді."""
     urls: list[str] = []
     for r_id in _collect_image_rids(paragraph._element):
-        img_part = _resolve_image_part(doc, r_id)
+        img_part = _resolve_image_part(doc, r_id, paragraph=paragraph)
         if img_part is None:
             continue
         content_type = getattr(img_part, "content_type", "unknown")
+        raw_blob = img_part.blob
         try:
-            webp_bytes = storage.compress_image_to_webp(img_part.blob)
+            webp_bytes = storage.compress_image_to_webp(raw_blob)
             key = f"decks/{deck_id}/images/{uuid.uuid4().hex}.webp"
             urls.append(storage.upload_bytes(webp_bytes, key, "image/webp"))
         except Exception as exc:
+            if (content_type == "image/svg+xml" or storage.is_svg_bytes(raw_blob)) and len(
+                raw_blob
+            ) <= storage.MAX_R2_OBJECT_BYTES:
+                try:
+                    key = f"decks/{deck_id}/images/{uuid.uuid4().hex}.svg"
+                    urls.append(storage.upload_bytes(raw_blob, key, "image/svg+xml"))
+                    continue
+                except Exception:
+                    pass
             logger.warning(
                 "Skipping unconvertible embedded image (rId=%s, content_type=%s): %s",
                 r_id,
@@ -197,6 +220,7 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
     quiz_data: list[dict] = []
 
     pending_images: list[str] = []
+    post_option_images: list[str] = []
     has_active_question: bool = False
     current_is_numbered: bool = False
     current_is_tag_mode: bool = False
@@ -240,6 +264,11 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
         current_correct = None
         current_bold_correct.clear()
 
+    def flush_post_option_images_to_pending() -> None:
+        if post_option_images:
+            pending_images.extend(post_option_images)
+            post_option_images.clear()
+
     for paragraph in _iter_body_paragraphs(doc.element.body, doc):
         raw_text = paragraph.text
         text = raw_text.strip()
@@ -251,8 +280,7 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
         # Тек суреттен тұратын параграф / кесте ұяшығы
         if not text and para_images:
             if len(current_options) > 0:
-                save_current_question()
-                pending_images.extend(para_images)
+                post_option_images.extend(para_images)
             elif not has_active_question:
                 pending_images.extend(para_images)
             else:
@@ -270,6 +298,9 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
             if _LEVEL_HEADER_RE.match(seg_text):
                 if len(current_options) > 0:
                     save_current_question()
+                flush_post_option_images_to_pending()
+                if seg_images:
+                    pending_images.extend(seg_images)
                 continue
 
             # 0. <question> / question> және <variant> тег форматын тексеру
@@ -277,6 +308,7 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
             if q_tag_match:
                 if len(current_options) > 0 or has_active_question:
                     save_current_question()
+                flush_post_option_images_to_pending()
                 if pending_images:
                     current_question_images.extend(pending_images)
                     pending_images.clear()
@@ -291,9 +323,15 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
 
             v_tag_match = _V_TAG_RE.match(seg_text)
             if v_tag_match:
+                if post_option_images:
+                    current_question_images.extend(post_option_images)
+                    post_option_images.clear()
                 if len(current_options) == 0 and pending_images:
                     current_question_images.extend(pending_images)
                     pending_images.clear()
+                    has_active_question = True
+                if seg_images:
+                    current_question_images.extend(seg_images)
                     has_active_question = True
 
                 letter = _next_available_letter(current_options)
@@ -307,12 +345,16 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
             # 1. "Дұрыс жауап:" жолын анықтау (сұрақ блогын аяқтайды)
             if seg_text.lower().startswith("дұрыс жауап"):
                 if len(current_options) > 0:
+                    if post_option_images:
+                        current_question_images.extend(post_option_images)
+                        post_option_images.clear()
                     raw_ans = seg_text.split(":", 1)[-1].strip().upper()
                     cyr_map = str.maketrans("АБВСДЕ", "ABBCDE")
                     ans = raw_ans.translate(cyr_map)
                     if len(ans) >= 1 and ans[0] in "ABCDE":
                         current_correct = ans[0]
                     save_current_question()
+                flush_post_option_images_to_pending()
                 if seg_images:
                     pending_images.extend(seg_images)
                 continue
@@ -324,9 +366,22 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
             is_option_line = bool(re.search(r"(?:^|\s)[A-E]\)", norm_text))
 
             if is_option_line:
+                matches_preview = list(re.finditer(r"(?:^|\s)([A-E])\)", norm_text))
+                if post_option_images:
+                    first_letter = matches_preview[0].group(1) if matches_preview else None
+                    if first_letter and first_letter in current_options:
+                        save_current_question()
+                        flush_post_option_images_to_pending()
+                    else:
+                        current_question_images.extend(post_option_images)
+                        post_option_images.clear()
+
                 if len(current_options) == 0 and pending_images:
                     current_question_images.extend(pending_images)
                     pending_images.clear()
+                    has_active_question = True
+                if seg_images:
+                    current_question_images.extend(seg_images)
                     has_active_question = True
 
                 run_spans: list[tuple[int, int, str, bool]] = []
@@ -376,6 +431,7 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
             # 3. Сұрақ мәтіні басталды
             if len(current_options) > 0:
                 save_current_question()
+            flush_post_option_images_to_pending()
 
             dot_match = _DOT_NUMBERED_Q_RE.match(seg_text)
             if dot_match:
