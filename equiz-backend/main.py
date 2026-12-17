@@ -30,17 +30,22 @@ app = FastAPI(
     title="eQuiz Backend API",
     version="2.1.0",
     lifespan=lifespan,
+    docs_url=None if config.IS_PRODUCTION else "/docs",
+    redoc_url=None if config.IS_PRODUCTION else "/redoc",
+    openapi_url=None if config.IS_PRODUCTION else "/openapi.json",
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=config.ALLOWED_ORIGINS,
     allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Content-Type", "X-Admin-Key", "X-Attempt-Token"],
 )
 
-app.mount("/uploads", StaticFiles(directory=config.UPLOAD_DIR), name="uploads")
+if (not storage.is_r2_configured()) or config.EXPOSE_LOCAL_UPLOADS:
+    app.mount("/uploads", StaticFiles(directory=config.UPLOAD_DIR), name="uploads")
+
 app.include_router(router)
 
 

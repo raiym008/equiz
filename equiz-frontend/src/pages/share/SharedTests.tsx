@@ -1,6 +1,13 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import type { DeckSummary, QuizAttemptOut, StudyItemDraft } from '../../types';
+import type {
+  DeckOut,
+  DeckSummary,
+  QuizAttemptOut,
+  QuizAttemptStatus,
+  ScoringMode,
+  StudyItemDraft,
+} from '../../types';
 import Layout from '../../components/Layout';
 import { testService } from '../../services/test.service';
 import { resultService } from '../../services/result.service';
@@ -27,14 +34,33 @@ function formatDuration(seconds: number | null): string {
   return `${mins} мин ${secs} сек`;
 }
 
+function getStatusLabel(status: QuizAttemptStatus): string {
+  switch (status) {
+    case 'completed':
+      return 'Аяқталды';
+    case 'in_progress':
+      return 'Тапсырылуда…';
+    case 'abandoned':
+      return 'Үзілді';
+    case 'expired':
+      return 'Уақыты бітті';
+    case 'stopped':
+      return 'Тоқтатылды';
+    default:
+      return status;
+  }
+}
+
 const SharedTests: React.FC = () => {
   const [searchParams, setSearchParams] = useSearchParams();
   const [decks, setDecks] = useState<DeckSummary[]>([]);
   const [selectedDeckId, setSelectedDeckId] = useState<string>('');
+  const [selectedDeckDetail, setSelectedDeckDetail] = useState<DeckOut | null>(null);
   const [attempts, setAttempts] = useState<QuizAttemptOut[]>([]);
   const [nameFilter, setNameFilter] = useState<string>('');
   const [loadingResults, setLoadingResults] = useState<boolean>(false);
-  const [togglingActive, setTogglingActive] = useState<boolean>(false);
+  const [savingSettings, setSavingSettings] = useState<boolean>(false);
+  const [stoppingId, setStoppingId] = useState<string | null>(null);
   const [copied, setCopied] = useState<boolean>(false);
   const [inspectAttempt, setInspectAttempt] = useState<QuizAttemptOut | null>(null);
 
@@ -58,12 +84,16 @@ const SharedTests: React.FC = () => {
     return () => controller.abort();
   }, [searchParams]);
 
-  const loadResults = useCallback(async (deckId: string) => {
+  const loadDeckData = useCallback(async (deckId: string) => {
     if (!deckId) return;
     setLoadingResults(true);
     try {
-      const data = await resultService.getDeckResults(deckId);
-      setAttempts(data);
+      const [resultsData, fullDeck] = await Promise.all([
+        resultService.getDeckResults(deckId),
+        testService.getDeck(deckId),
+      ]);
+      setAttempts(resultsData);
+      setSelectedDeckDetail(fullDeck);
     } catch {
       // ignore error
     } finally {
@@ -73,9 +103,9 @@ const SharedTests: React.FC = () => {
 
   useEffect(() => {
     if (selectedDeckId) {
-      loadResults(selectedDeckId);
+      loadDeckData(selectedDeckId);
     }
-  }, [selectedDeckId, loadResults]);
+  }, [selectedDeckId, loadDeckData]);
 
   const currentDeck = decks.find((d) => d.id === selectedDeckId) || null;
   const shareUrl = currentDeck
@@ -89,16 +119,32 @@ const SharedTests: React.FC = () => {
     setTimeout(() => setCopied(false), 2000);
   };
 
-  const handleToggleActive = async () => {
-    if (!currentDeck || togglingActive) return;
-    setTogglingActive(true);
+  const persistDeckUpdates = async (updates: {
+    is_active?: boolean;
+    instant_feedback?: boolean;
+    scoring_mode?: ScoringMode;
+  }) => {
+    if (!currentDeck || savingSettings) return;
+    setSavingSettings(true);
     try {
-      const fullDeck = await testService.getDeck(currentDeck.id);
-      await testService.updateDeck(currentDeck.id, {
+      const fullDeck = selectedDeckDetail?.id === currentDeck.id
+        ? selectedDeckDetail
+        : await testService.getDeck(currentDeck.id);
+
+      const nextIsActive = updates.is_active ?? currentDeck.is_active;
+      const nextSettings = {
+        time_limit_sec: fullDeck.settings?.time_limit_sec ?? null,
+        instant_feedback:
+          updates.instant_feedback ?? (fullDeck.settings?.instant_feedback ?? true),
+        scoring_mode:
+          updates.scoring_mode ?? (fullDeck.settings?.scoring_mode ?? 'strict'),
+      };
+
+      const saved = await testService.updateDeck(currentDeck.id, {
         title: fullDeck.title,
         description: fullDeck.description,
-        is_active: !currentDeck.is_active,
-        settings: fullDeck.settings,
+        is_active: nextIsActive,
+        settings: nextSettings,
         items: fullDeck.items.map((i: StudyItemDraft) => ({
           item_type: i.item_type,
           points: i.points,
@@ -106,24 +152,41 @@ const SharedTests: React.FC = () => {
         })) as StudyItemDraft[],
       });
 
+      setSelectedDeckDetail(saved);
       setDecks((prev) =>
         prev.map((d) =>
-          d.id === currentDeck.id ? { ...d, is_active: !d.is_active } : d
+          d.id === currentDeck.id ? { ...d, is_active: nextIsActive } : d
         )
       );
     } catch {
       // ignore error
     } finally {
-      setTogglingActive(false);
+      setSavingSettings(false);
     }
   };
 
-  const filteredAttempts = attempts.filter((a) =>
-    a.participant_name.toLowerCase().includes(nameFilter.trim().toLowerCase()) ||
-    a.attempt_id.toLowerCase().includes(nameFilter.trim().toLowerCase())
+  const handleStopAttempt = async (attemptId: string) => {
+    if (stoppingId || !selectedDeckId) return;
+    setStoppingId(attemptId);
+    try {
+      await resultService.stopAttempt(attemptId);
+      const refreshed = await resultService.getDeckResults(selectedDeckId);
+      setAttempts(refreshed);
+    } catch {
+      // ignore error
+    } finally {
+      setStoppingId(null);
+    }
+  };
+
+  const filteredAttempts = attempts.filter(
+    (a) =>
+      a.participant_name.toLowerCase().includes(nameFilter.trim().toLowerCase()) ||
+      a.attempt_id.toLowerCase().includes(nameFilter.trim().toLowerCase())
   );
 
   const completedAttempts = attempts.filter((a) => a.status === 'completed');
+  const activeAttemptsCount = attempts.filter((a) => a.status === 'in_progress').length;
   const avgPercent =
     completedAttempts.length > 0
       ? Math.round(
@@ -133,6 +196,10 @@ const SharedTests: React.FC = () => {
           ) / completedAttempts.length
         )
       : 0;
+
+  const isPractice = selectedDeckDetail?.settings?.instant_feedback ?? true;
+  const currentScoringMode: ScoringMode =
+    selectedDeckDetail?.settings?.scoring_mode === 'partial' ? 'partial' : 'strict';
 
   return (
     <Layout>
@@ -156,17 +223,78 @@ const SharedTests: React.FC = () => {
           color: #64748b;
           font-size: 0.94rem;
         }
+        .st-refresh-btn {
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
+          color: #0f172a;
+          padding: 9px 16px;
+          border-radius: 10px;
+          font-size: 0.88rem;
+          font-weight: 600;
+          cursor: pointer;
+          transition: all var(--eq-transition, 180ms ease);
+        }
+        .st-refresh-btn:hover { background: #f8fafc; border-color: #cbd5e1; }
         .st-control-card {
           background: #ffffff;
           border: 1px solid #e2e8f0;
           border-radius: 16px;
           padding: 20px;
           margin-bottom: 24px;
+          display: flex;
+          flex-direction: column;
+          gap: 18px;
+        }
+        .st-control-top {
           display: grid;
           grid-template-columns: 1fr 1.4fr;
           gap: 20px;
           align-items: end;
         }
+        .st-settings-bar {
+          display: flex;
+          flex-wrap: wrap;
+          gap: 18px;
+          padding-top: 16px;
+          border-top: 1px solid #f1f5f9;
+          align-items: center;
+        }
+        .st-mode-group {
+          display: flex;
+          align-items: center;
+          gap: 8px;
+          flex-wrap: wrap;
+        }
+        .st-mode-label {
+          font-size: 0.8rem;
+          font-weight: 700;
+          color: #475569;
+        }
+        .st-pill-switch {
+          display: inline-flex;
+          background: #f1f5f9;
+          padding: 3px;
+          border-radius: 10px;
+          gap: 3px;
+        }
+        .st-pill-opt {
+          border: none;
+          background: transparent;
+          color: #475569;
+          font-size: 0.8rem;
+          font-weight: 600;
+          padding: 6px 12px;
+          border-radius: 8px;
+          cursor: pointer;
+          transition: all var(--eq-transition, 180ms ease);
+        }
+        .st-pill-opt.active {
+          background: #ffffff;
+          color: var(--color-primary, #2563eb);
+          font-weight: 700;
+          box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+        }
+        .st-pill-opt:disabled { opacity: 0.6; cursor: not-allowed; }
         .st-label {
           display: block;
           font-size: 0.82rem;
@@ -187,7 +315,7 @@ const SharedTests: React.FC = () => {
           background: #ffffff;
           outline: none;
         }
-        .st-select:focus { border-color: #2563eb; }
+        .st-select:focus { border-color: var(--color-primary, #2563eb); }
         .st-link-row {
           display: flex;
           gap: 8px;
@@ -209,14 +337,14 @@ const SharedTests: React.FC = () => {
           padding: 10px 16px;
           border-radius: 10px;
           border: none;
-          background: #2563eb;
+          background: var(--color-primary, #2563eb);
           color: #ffffff;
           font-size: 0.88rem;
           font-weight: 600;
           cursor: pointer;
           white-space: nowrap;
         }
-        .st-btn-primary.copied { background: #16a34a; }
+        .st-btn-primary.copied { background: var(--color-correct, #16a34a); }
         .st-btn-status {
           padding: 10px 14px;
           border-radius: 10px;
@@ -227,18 +355,18 @@ const SharedTests: React.FC = () => {
           white-space: nowrap;
         }
         .st-btn-status.open {
-          background: #ecfdf5;
-          color: #047857;
-          border-color: #a7f3d0;
+          background: var(--color-correct-bg, #dcfce7);
+          color: var(--color-correct, #16a34a);
+          border-color: var(--color-correct-border, #86efac);
         }
         .st-btn-status.closed {
-          background: #fef2f2;
-          color: #b91c1c;
-          border-color: #fecaca;
+          background: var(--color-wrong-bg, #fee2e2);
+          color: var(--color-wrong, #dc2626);
+          border-color: var(--color-wrong-border, #fca5a5);
         }
         .st-stats-row {
           display: grid;
-          grid-template-columns: repeat(3, 1fr);
+          grid-template-columns: repeat(4, 1fr);
           gap: 14px;
           margin-bottom: 24px;
         }
@@ -269,27 +397,45 @@ const SharedTests: React.FC = () => {
           border-radius: 6px;
           margin-top: 3px;
         }
-        .status-badge {
+        .status-badge-late {
           display: inline-block;
-          padding: 4px 10px;
+          padding: 3px 8px;
           border-radius: 999px;
-          font-size: 0.78rem;
-          font-weight: 600;
+          font-size: 0.74rem;
+          font-weight: 700;
+          background: var(--color-wrong-bg, #fee2e2);
+          color: var(--color-wrong, #dc2626);
+          margin-left: 6px;
         }
-        .status-badge.done { background: #dcfce7; color: #15803d; }
-        .status-badge.progress { background: #fef3c7; color: #b45309; }
-        .status-badge.late { background: #fee2e2; color: #b91c1c; margin-left: 6px; }
+        .st-row-actions {
+          display: inline-flex;
+          align-items: center;
+          gap: 8px;
+          justify-content: flex-end;
+        }
         .btn-inspect {
-          background: #eff6ff;
-          color: #2563eb;
-          border: 1px solid #bfdbfe;
+          background: var(--color-primary-soft, #eff6ff);
+          color: var(--color-primary, #2563eb);
+          border: 1px solid var(--color-primary-bg, #dbeafe);
           padding: 7px 13px;
           border-radius: 8px;
           font-size: 0.83rem;
           font-weight: 600;
           cursor: pointer;
         }
-        .btn-inspect:hover { background: #dbeafe; }
+        .btn-inspect:hover { background: var(--color-primary-bg, #dbeafe); }
+        .btn-stop {
+          background: var(--color-wrong-bg, #fee2e2);
+          color: var(--color-wrong, #dc2626);
+          border: 1px solid var(--color-wrong-border, #fca5a5);
+          padding: 7px 13px;
+          border-radius: 8px;
+          font-size: 0.83rem;
+          font-weight: 700;
+          cursor: pointer;
+        }
+        .btn-stop:hover:not(:disabled) { background: #fecaca; }
+        .btn-stop:disabled { opacity: 0.6; cursor: not-allowed; }
         .inspect-modal {
           background: #ffffff;
           border-radius: 16px;
@@ -308,30 +454,42 @@ const SharedTests: React.FC = () => {
           margin-bottom: 12px;
           background: #f8fafc;
         }
-        .q-review-card.correct { border-left: 4px solid #16a34a; }
-        .q-review-card.wrong { border-left: 4px solid #dc2626; }
+        .q-review-card.correct { border-left: 4px solid var(--color-correct, #16a34a); }
+        .q-review-card.partial { border-left: 4px solid var(--color-partial, #d97706); }
+        .q-review-card.wrong { border-left: 4px solid var(--color-wrong, #dc2626); }
         .opt-line {
-          padding: 6px 10px;
-          border-radius: 7px;
+          padding: 8px 11px;
+          border-radius: 8px;
           font-size: 0.88rem;
           margin-top: 6px;
           background: #ffffff;
           border: 1px solid #e2e8f0;
+          display: flex;
+          justify-content: space-between;
+          align-items: center;
+          gap: 8px;
         }
-        .opt-line.is-correct {
-          background: #ecfdf5;
-          border-color: #6ee7b7;
-          color: #065f46;
+        .opt-line.is-picked-correct {
+          background: var(--color-correct-bg, #dcfce7);
+          border-color: var(--color-correct-border, #86efac);
+          color: var(--color-correct-text, #14532d);
+          font-weight: 600;
+        }
+        .opt-line.is-missed-correct {
+          background: var(--color-partial-bg, #fef3c7);
+          border-color: var(--color-partial-border, #fcd34d);
+          color: var(--color-partial-text, #78350f);
           font-weight: 600;
         }
         .opt-line.is-wrong-pick {
-          background: #fef2f2;
-          border-color: #fca5a5;
-          color: #991b1b;
+          background: var(--color-wrong-bg, #fee2e2);
+          border-color: var(--color-wrong-border, #fca5a5);
+          color: var(--color-wrong-text, #7f1d1d);
+          font-weight: 600;
         }
         @media (max-width: 820px) {
-          .st-control-card { grid-template-columns: 1fr; }
-          .st-stats-row { grid-template-columns: 1fr; }
+          .st-control-top { grid-template-columns: 1fr; }
+          .st-stats-row { grid-template-columns: repeat(2, 1fr); }
         }
       `}</style>
 
@@ -346,8 +504,8 @@ const SharedTests: React.FC = () => {
         {selectedDeckId && (
           <button
             type="button"
-            className="btn-share-quick"
-            onClick={() => loadResults(selectedDeckId)}
+            className="st-refresh-btn"
+            onClick={() => loadDeckData(selectedDeckId)}
           >
             ↻ Жаңарту
           </button>
@@ -361,51 +519,103 @@ const SharedTests: React.FC = () => {
       ) : (
         <>
           <div className="st-control-card">
-            <div>
-              <label className="st-label">Тест материалын таңдаңыз</label>
-              <select
-                className="st-select"
-                value={selectedDeckId}
-                onChange={(e) => {
-                  setSelectedDeckId(e.target.value);
-                  setSearchParams({ deck: e.target.value });
-                }}
-              >
-                {decks.map((d) => (
-                  <option key={d.id} value={d.id}>
-                    {d.title} ({d.mcq_count} сұрақ)
-                  </option>
-                ))}
-              </select>
+            <div className="st-control-top">
+              <div>
+                <label className="st-label">Тест материалын таңдаңыз</label>
+                <select
+                  className="st-select"
+                  value={selectedDeckId}
+                  onChange={(e) => {
+                    setSelectedDeckId(e.target.value);
+                    setSearchParams({ deck: e.target.value });
+                  }}
+                >
+                  {decks.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.title} ({d.mcq_count} сұрақ)
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {currentDeck && (
+                <div>
+                  <label className="st-label">Қатысушыларға арналған сілтеме</label>
+                  <div className="st-link-row">
+                    <input
+                      type="text"
+                      readOnly
+                      className="st-url-input"
+                      value={shareUrl}
+                      onFocus={(e) => e.target.select()}
+                    />
+                    <button
+                      type="button"
+                      className={`st-btn-primary ${copied ? 'copied' : ''}`}
+                      onClick={handleCopy}
+                    >
+                      {copied ? 'Көшірілді ✓' : 'Сілтемені көшіру'}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      className={`st-btn-status ${currentDeck.is_active ? 'open' : 'closed'}`}
+                      onClick={() =>
+                        persistDeckUpdates({ is_active: !currentDeck.is_active })
+                      }
+                      title="Сілтемені ашу немесе жабу"
+                    >
+                      {currentDeck.is_active ? '● Қабылдау ашық' : '○ Жабық'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
 
-            {currentDeck && (
-              <div>
-                <label className="st-label">Қатысушыларға арналған сілтеме</label>
-                <div className="st-link-row">
-                  <input
-                    type="text"
-                    readOnly
-                    className="st-url-input"
-                    value={shareUrl}
-                    onFocus={(e) => e.target.select()}
-                  />
-                  <button
-                    type="button"
-                    className={`st-btn-primary ${copied ? 'copied' : ''}`}
-                    onClick={handleCopy}
-                  >
-                    {copied ? 'Көшірілді ✓' : 'Сілтемені көшіру'}
-                  </button>
-                  <button
-                    type="button"
-                    disabled={togglingActive}
-                    className={`st-btn-status ${currentDeck.is_active ? 'open' : 'closed'}`}
-                    onClick={handleToggleActive}
-                    title="Сілтемені ашу немесе жабу"
-                  >
-                    {currentDeck.is_active ? '● Қабылдау ашық' : '○ Жабық'}
-                  </button>
+            {currentDeck && selectedDeckDetail && (
+              <div className="st-settings-bar">
+                <div className="st-mode-group">
+                  <span className="st-mode-label">Режим:</span>
+                  <div className="st-pill-switch">
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      className={`st-pill-opt ${!isPractice ? 'active' : ''}`}
+                      onClick={() => persistDeckUpdates({ instant_feedback: false })}
+                    >
+                      Емтихан (соңында тексеру)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      className={`st-pill-opt ${isPractice ? 'active' : ''}`}
+                      onClick={() => persistDeckUpdates({ instant_feedback: true })}
+                    >
+                      Жаттығу (бірден тексеру)
+                    </button>
+                  </div>
+                </div>
+
+                <div className="st-mode-group">
+                  <span className="st-mode-label">Бағалау:</span>
+                  <div className="st-pill-switch">
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      className={`st-pill-opt ${currentScoringMode === 'strict' ? 'active' : ''}`}
+                      onClick={() => persistDeckUpdates({ scoring_mode: 'strict' })}
+                    >
+                      Қатаң
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingSettings}
+                      className={`st-pill-opt ${currentScoringMode === 'partial' ? 'active' : ''}`}
+                      onClick={() => persistDeckUpdates({ scoring_mode: 'partial' })}
+                    >
+                      Ішінара балл
+                    </button>
+                  </div>
                 </div>
               </div>
             )}
@@ -414,11 +624,19 @@ const SharedTests: React.FC = () => {
           <div className="st-stats-row">
             <div className="st-stat-box">
               <div className="st-stat-val">{attempts.length}</div>
-              <div className="st-stat-lbl">Барлық қатысушылар әрекеті</div>
+              <div className="st-stat-lbl">Барлық әрекет</div>
             </div>
             <div className="st-stat-box">
-              <div className="st-stat-val">{completedAttempts.length}</div>
-              <div className="st-stat-lbl">Тестті аяқтағандар</div>
+              <div className="st-stat-val" style={{ color: 'var(--color-primary, #2563eb)' }}>
+                {activeAttemptsCount}
+              </div>
+              <div className="st-stat-lbl">Тапсырылуда</div>
+            </div>
+            <div className="st-stat-box">
+              <div className="st-stat-val" style={{ color: 'var(--color-correct, #16a34a)' }}>
+                {completedAttempts.length}
+              </div>
+              <div className="st-stat-lbl">Аяқтағандар</div>
             </div>
             <div className="st-stat-box">
               <div className="st-stat-val">{avgPercent}%</div>
@@ -459,7 +677,7 @@ const SharedTests: React.FC = () => {
                       <th>Басталған уақыты</th>
                       <th>Аяқталған уақыты</th>
                       <th>Ұпайы</th>
-                      <th style={{ textAlign: 'right' }}>Жауаптары</th>
+                      <th style={{ textAlign: 'right' }}>Әрекет</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -474,13 +692,12 @@ const SharedTests: React.FC = () => {
                           </span>
                         </td>
                         <td>
-                          {att.status === 'completed' ? (
-                            <span className="status-badge done">Аяқталды</span>
-                          ) : (
-                            <span className="status-badge progress">Тапсыруда...</span>
-                          )}
+                          <span className={`eq-attempt-badge is-${att.status}`}>
+                            {att.status === 'in_progress' && <span className="eq-pulse-dot" />}
+                            {getStatusLabel(att.status)}
+                          </span>
                           {att.is_late && (
-                            <span className="status-badge late">Уақыттан кеш</span>
+                            <span className="status-badge-late">Уақыттан кеш</span>
                           )}
                         </td>
                         <td className="date-text">{formatDateTime(att.started_at)}</td>
@@ -502,15 +719,27 @@ const SharedTests: React.FC = () => {
                           )}
                         </td>
                         <td style={{ textAlign: 'right' }}>
-                          {att.status === 'completed' && (
-                            <button
-                              type="button"
-                              className="btn-inspect"
-                              onClick={() => setInspectAttempt(att)}
-                            >
-                              Жауаптарды көру
-                            </button>
-                          )}
+                          <div className="st-row-actions">
+                            {att.status === 'in_progress' && (
+                              <button
+                                type="button"
+                                className="btn-stop"
+                                disabled={stoppingId === att.attempt_id}
+                                onClick={() => handleStopAttempt(att.attempt_id)}
+                              >
+                                {stoppingId === att.attempt_id ? 'Тоқтатылуда...' : 'Тоқтату'}
+                              </button>
+                            )}
+                            {att.status === 'completed' && (
+                              <button
+                                type="button"
+                                className="btn-inspect"
+                                onClick={() => setInspectAttempt(att)}
+                              >
+                                Жауаптарды көру
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -522,7 +751,6 @@ const SharedTests: React.FC = () => {
         </>
       )}
 
-      {/* Қатысушының жеке жауаптарын тексеру модалкасы */}
       {inspectAttempt && (
         <div className="modal-overlay" onClick={() => setInspectAttempt(null)}>
           <div className="inspect-modal" onClick={(e) => e.stopPropagation()}>
@@ -553,23 +781,32 @@ const SharedTests: React.FC = () => {
             {inspectAttempt.details.map((q, idx) => (
               <div
                 key={q.item_id}
-                className={`q-review-card ${q.is_correct ? 'correct' : 'wrong'}`}
+                className={`q-review-card ${
+                  q.is_correct ? 'correct' : q.is_partial ? 'partial' : 'wrong'
+                }`}
               >
-                <div style={{ fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>
-                  {idx + 1}. {q.question}
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, fontWeight: 700, color: '#0f172a', marginBottom: 6 }}>
+                  <span>{idx + 1}. {q.question}</span>
+                  <span style={{ fontSize: '0.8rem', whiteSpace: 'nowrap', color: '#475569' }}>
+                    {q.points_earned}/{q.max_points} ұпай
+                  </span>
                 </div>
                 {Object.entries(q.options).map(([key, text]) => {
                   const isRight = q.correct_keys.includes(key);
                   const isPicked = q.selected_keys.includes(key);
                   let cls = 'opt-line';
-                  if (isRight) cls += ' is-correct';
-                  else if (isPicked) cls += ' is-wrong-pick';
+                  if (isPicked && isRight) cls += ' is-picked-correct';
+                  else if (!isPicked && isRight) cls += ' is-missed-correct';
+                  else if (isPicked && !isRight) cls += ' is-wrong-pick';
 
                   return (
                     <div key={key} className={cls}>
-                      <strong>{key})</strong> {text}{' '}
-                      {isRight && '✓ (Дұрыс жауап)'}
-                      {!isRight && isPicked && '✕ (Қатысушы таңдауы)'}
+                      <span>
+                        <strong>{key})</strong> {text}
+                      </span>
+                      {isPicked && isRight && <span>✓ Таңдалды</span>}
+                      {!isPicked && isRight && <span>Дұрыс нұсқа</span>}
+                      {isPicked && !isRight && <span>✕ Қате таңдау</span>}
                     </div>
                   );
                 })}

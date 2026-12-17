@@ -4,6 +4,7 @@ import type {
   DeckOut,
   FlashcardDraft,
   McqDraft,
+  ScoringMode,
   StudyItemDraft,
 } from '../types';
 import { testService } from '../services/test.service';
@@ -55,6 +56,12 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
     initialDeck?.settings?.time_limit_sec
       ? Math.round(initialDeck.settings.time_limit_sec / 60)
       : null
+  );
+  const [instantFeedback, setInstantFeedback] = useState<boolean>(
+    initialDeck?.settings?.instant_feedback ?? true
+  );
+  const [scoringMode, setScoringMode] = useState<ScoringMode>(
+    initialDeck?.settings?.scoring_mode === 'partial' ? 'partial' : 'strict'
   );
   const [timerModalOpen, setTimerModalOpen] = useState(false);
 
@@ -271,7 +278,11 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
       const payload: DeckCreatePayload = {
         title: title.trim(),
         description: null,
-        settings: { time_limit_sec: timeLimitMin ? timeLimitMin * 60 : null },
+        settings: {
+          time_limit_sec: timeLimitMin ? timeLimitMin * 60 : null,
+          instant_feedback: instantFeedback,
+          scoring_mode: scoringMode,
+        },
         items,
       };
       const saved = initialDeck
@@ -415,6 +426,58 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
           display: block;
           font-size: 0.75rem;
           color: #64748b;
+        }
+        .eq-setting-group {
+          margin-top: 14px;
+          padding-top: 14px;
+          border-top: 1px solid #f1f5f9;
+        }
+        .eq-setting-title {
+          font-size: 0.78rem;
+          font-weight: 700;
+          color: #334155;
+          margin: 0 0 8px 0;
+        }
+        .eq-seg-col {
+          display: flex;
+          flex-direction: column;
+          gap: 6px;
+        }
+        .eq-seg-btn {
+          width: 100%;
+          text-align: left;
+          padding: 9px 11px;
+          border-radius: 10px;
+          border: 1.5px solid #e2e8f0;
+          background: #f8fafc;
+          color: #475569;
+          font-size: 0.8rem;
+          font-weight: 600;
+          cursor: pointer;
+          transition: all var(--eq-transition, 180ms ease);
+        }
+        .eq-seg-btn:hover {
+          border-color: #cbd5e1;
+          background: #ffffff;
+        }
+        .eq-seg-btn.active {
+          border-color: var(--color-primary, #2563eb);
+          background: var(--color-primary-bg, #dbeafe);
+          color: #1e3a8a;
+          font-weight: 700;
+        }
+        .eq-seg-row {
+          display: grid;
+          grid-template-columns: 1fr 1fr;
+          gap: 6px;
+        }
+        .eq-seg-row .eq-seg-btn {
+          text-align: center;
+          padding: 8px 6px;
+        }
+        .eq-ce-tag.multi {
+          background: var(--color-partial-bg, #fef3c7);
+          color: var(--color-partial, #d97706);
         }
 
         .eq-rail-stats {
@@ -908,6 +971,11 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
                     <span className={`eq-ce-tag ${item.item_type === 'flashcard' ? 'fc' : ''}`}>
                       {item.item_type === 'mcq' ? 'Тест' : 'Карточка'}
                     </span>
+                    {item.item_type === 'mcq' && item.payload.correct_keys.length > 1 && (
+                      <span className="eq-ce-tag multi">
+                        Бірнеше жауап ({item.payload.correct_keys.length})
+                      </span>
+                    )}
                   </div>
 
                   <div className="eq-ce-tools">
@@ -1173,6 +1241,46 @@ export const DeckEditor: React.FC<DeckEditorProps> = ({
                 <span className="eq-time-sub">Өзгерту үшін басыңыз</span>
               </div>
             </button>
+
+            <div className="eq-setting-group">
+              <p className="eq-setting-title">Тексеру режимі</p>
+              <div className="eq-seg-col">
+                <button
+                  type="button"
+                  className={`eq-seg-btn ${!instantFeedback ? 'active' : ''}`}
+                  onClick={() => setInstantFeedback(false)}
+                >
+                  Емтихан (соңында тексеру)
+                </button>
+                <button
+                  type="button"
+                  className={`eq-seg-btn ${instantFeedback ? 'active' : ''}`}
+                  onClick={() => setInstantFeedback(true)}
+                >
+                  Жаттығу (бірден тексеру)
+                </button>
+              </div>
+            </div>
+
+            <div className="eq-setting-group">
+              <p className="eq-setting-title">Көп жауапты бағалау</p>
+              <div className="eq-seg-row">
+                <button
+                  type="button"
+                  className={`eq-seg-btn ${scoringMode === 'strict' ? 'active' : ''}`}
+                  onClick={() => setScoringMode('strict')}
+                >
+                  Қатаң
+                </button>
+                <button
+                  type="button"
+                  className={`eq-seg-btn ${scoringMode === 'partial' ? 'active' : ''}`}
+                  onClick={() => setScoringMode('partial')}
+                >
+                  Ішінара балл
+                </button>
+              </div>
+            </div>
           </div>
 
           <div className="eq-rail-box">

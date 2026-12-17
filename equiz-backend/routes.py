@@ -1,7 +1,9 @@
+import io
 import os
 import time
 import shutil
 import uuid
+import zipfile
 from fastapi import APIRouter, UploadFile, File, HTTPException, Depends, Header, Response
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
@@ -12,11 +14,21 @@ import storage
 from database import get_db
 from models import Deck, StudyItem, QuizAttempt, FlashcardProgress
 from parser import parse_universal_equiz
-from security import require_admin, start_quiz_limiter
+from security import (
+    require_admin,
+    start_quiz_limiter,
+    admin_limiter,
+    admin_verify_limiter,
+)
 from services.quiz_service import (
     start_participant_attempt,
     resume_participant_attempt,
     submit_participant_attempt,
+    heartbeat_participant_attempt,
+    stop_participant_attempt,
+    sync_stale_attempts,
+    answer_single_question,
+    is_instant_feedback_enabled,
     format_attempt_out,
 )
 from schemas import (
@@ -30,6 +42,8 @@ from schemas import (
     QuizSessionOut,
     QuizSubmitRequest,
     QuizAttemptOut,
+    QuizSingleAnswerRequest,
+    QuizSingleAnswerResponse,
     FlashcardStudyItem,
     FlashcardMarkRequest,
 )
@@ -89,6 +103,7 @@ def get_public_quiz_info(share_code: str, db: Session = Depends(get_db)):
         question_count=mcq_count,
         time_limit_sec=(deck.settings or {}).get("time_limit_sec"),
         is_active=deck.is_active,
+        instant_feedback=is_instant_feedback_enabled(deck),
     )
 
 
@@ -116,6 +131,30 @@ def resume_public_attempt(
     return resume_participant_attempt(db, attempt_id, x_attempt_token)
 
 
+@router.post("/public/attempts/{attempt_id}/heartbeat")
+def heartbeat_public_attempt(
+    attempt_id: str,
+    x_attempt_token: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    """Белсенді тест сессиясының тіршілік сигналы (әр 25 секунд сайын)."""
+    return heartbeat_participant_attempt(db, attempt_id, x_attempt_token)
+
+
+@router.post(
+    "/public/attempts/{attempt_id}/answer",
+    response_model=QuizSingleAnswerResponse,
+)
+def answer_public_question(
+    attempt_id: str,
+    req: QuizSingleAnswerRequest,
+    x_attempt_token: str | None = Header(default=None),
+    db: Session = Depends(get_db),
+):
+    """Quizizz режимі: бір сұраққа жауап беру (бірден бағаланып, құлыпталады)."""
+    return answer_single_question(db, attempt_id, req, x_attempt_token)
+
+
 @router.post("/public/attempts/{attempt_id}/submit", response_model=QuizAttemptOut)
 def submit_public_attempt(
     attempt_id: str,
@@ -131,13 +170,67 @@ def submit_public_attempt(
 # 2. ӘКІМШІ / МҰҒАЛІМ ПАНЕЛІ МАРШРУТТАРЫ
 # =====================================================================
 
+ADMIN_DEPS = [Depends(require_admin), Depends(admin_limiter)]
+MAX_DOCX_ZIP_ENTRIES = 250
+MAX_DOCX_UNCOMPRESSED_BYTES = 10 * 1024 * 1024  # 10 MB
+
 ALLOWED_IMAGE_EXTENSIONS = {".png", ".jpg", ".jpeg", ".webp"}
 ALLOWED_IMAGE_CONTENT_TYPES = {"image/png", "image/jpeg", "image/jpg", "image/webp"}
 
 
+def _validate_docx_zip(raw_bytes: bytes) -> None:
+    """ZIP-бомбалардан және жалған .docx файлдардан қорғау."""
+    if not raw_bytes:
+        raise HTTPException(status_code=400, detail="Бос файлды жүктеу мүмкін емес")
+
+    buf = io.BytesIO(raw_bytes)
+    if not zipfile.is_zipfile(buf):
+        raise HTTPException(
+            status_code=400,
+            detail="Жарамсыз .docx файлы (ZIP құрылымы бұзылған)",
+        )
+
+    buf.seek(0)
+    try:
+        with zipfile.ZipFile(buf, "r") as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_DOCX_ZIP_ENTRIES:
+                raise HTTPException(
+                    status_code=413,
+                    detail=f"Файл ішіндегі жазбалар саны тым көп (макс. {MAX_DOCX_ZIP_ENTRIES})",
+                )
+            total_uncompressed = 0
+            for info in infos:
+                if info.file_size < 0:
+                    raise HTTPException(status_code=400, detail="Жарамсыз ZIP жазбасы")
+                total_uncompressed += info.file_size
+                if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
+                    raise HTTPException(
+                        status_code=413,
+                        detail="Ашылған файл көлемі 10 МБ шегінен асып кетті",
+                    )
+            if "word/document.xml" not in {info.filename for info in infos}:
+                raise HTTPException(
+                    status_code=400,
+                    detail="Жарамды Word (.docx) құжаты емес",
+                )
+    except HTTPException:
+        raise
+    except zipfile.BadZipFile:
+        raise HTTPException(status_code=400, detail="Зақымдалған .docx файлы")
+
+
+@router.get(
+    "/admin/verify",
+    dependencies=[Depends(require_admin), Depends(admin_verify_limiter)],
+)
+def verify_admin():
+    return {"ok": True}
+
+
 @router.post(
     "/upload-image",
-    dependencies=[Depends(require_admin)],
+    dependencies=ADMIN_DEPS,
 )
 def upload_manual_image(file: UploadFile = File(...)):
     if not file.filename:
@@ -181,7 +274,7 @@ def upload_manual_image(file: UploadFile = File(...)):
 @router.post(
     "/decks/parse",
     response_model=list[StudyItemCreate],
-    dependencies=[Depends(require_admin)],
+    dependencies=ADMIN_DEPS,
 )
 def parse_deck_file(response: Response, file: UploadFile = File(...)):
     if not file.filename or not file.filename.lower().endswith(".docx"):
@@ -195,6 +288,9 @@ def parse_deck_file(response: Response, file: UploadFile = File(...)):
             detail="Файл көлемі 0.5 МБ-тан аспауы керек",
         )
 
+    # ZIP-бомба тексерісі (дискіге жазбас бұрын және парсерді шақырмас бұрын)
+    _validate_docx_zip(raw_bytes)
+
     base_name = os.path.basename(file.filename)
     ext = os.path.splitext(base_name)[1].lower()  # .docx
     draft_deck_id = str(uuid.uuid4())
@@ -204,17 +300,20 @@ def parse_deck_file(response: Response, file: UploadFile = File(...)):
     try:
         with open(file_path, "wb") as buffer:
             buffer.write(raw_bytes)
-        
-        # R2-ге тек ASCII кілтпен сақтаймыз (қазақша әріпсіз)
-        source_url = storage.upload_bytes(
-            raw_bytes,
-            f"decks/{draft_deck_id}/source{ext}",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-        )
+
+        # Жауаптары бар бастапқы .docx файлын ашық URL-ге жүктемейміз (әдепкі STORE_RAW_DOCX=false)
+        source_url = ""
+        if config.STORE_RAW_DOCX:
+            source_url = storage.upload_bytes(
+                raw_bytes,
+                f"decks/{draft_deck_id}/source{ext}",
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
         parsed_items = parse_universal_equiz(file_path, deck_id=draft_deck_id)
-        
+
         # Header-ге тек ASCII таңбаларды ғана жібереміз
-        response.headers["X-Source-File-Url"] = source_url
+        if source_url:
+            response.headers["X-Source-File-Url"] = source_url
         response.headers["X-Source-File-Name"] = quote(base_name)
     except ValueError as ve:
         raise HTTPException(status_code=413, detail=str(ve))
@@ -233,7 +332,7 @@ def parse_deck_file(response: Response, file: UploadFile = File(...)):
     return parsed_items
 
 
-@router.get("/decks", response_model=list[DeckSummary], dependencies=[Depends(require_admin)])
+@router.get("/decks", response_model=list[DeckSummary], dependencies=ADMIN_DEPS)
 def list_decks(db: Session = Depends(get_db)):
     decks = (
         db.query(Deck)
@@ -266,7 +365,7 @@ def list_decks(db: Session = Depends(get_db)):
     "/decks",
     response_model=DeckOut,
     status_code=201,
-    dependencies=[Depends(require_admin)],
+    dependencies=ADMIN_DEPS,
 )
 def create_deck(payload: DeckCreate, db: Session = Depends(get_db)):
     deck = Deck(
@@ -292,7 +391,7 @@ def create_deck(payload: DeckCreate, db: Session = Depends(get_db)):
     return _deck_to_out(deck)
 
 
-@router.get("/decks/{deck_id}", response_model=DeckOut, dependencies=[Depends(require_admin)])
+@router.get("/decks/{deck_id}", response_model=DeckOut, dependencies=ADMIN_DEPS)
 def get_deck(deck_id: str, db: Session = Depends(get_db)):
     deck = db.query(Deck).filter(Deck.id == deck_id, Deck.is_archived.is_(False)).first()
     if not deck:
@@ -300,7 +399,7 @@ def get_deck(deck_id: str, db: Session = Depends(get_db)):
     return _deck_to_out(deck)
 
 
-@router.put("/decks/{deck_id}", response_model=DeckOut, dependencies=[Depends(require_admin)])
+@router.put("/decks/{deck_id}", response_model=DeckOut, dependencies=ADMIN_DEPS)
 def update_deck(deck_id: str, payload: DeckCreate, db: Session = Depends(get_db)):
     deck = db.query(Deck).filter(Deck.id == deck_id, Deck.is_archived.is_(False)).first()
     if not deck:
@@ -329,7 +428,7 @@ def update_deck(deck_id: str, payload: DeckCreate, db: Session = Depends(get_db)
     return _deck_to_out(deck)
 
 
-@router.delete("/decks/{deck_id}", dependencies=[Depends(require_admin)])
+@router.delete("/decks/{deck_id}", dependencies=ADMIN_DEPS)
 def archive_deck(deck_id: str, db: Session = Depends(get_db)):
     """Soft Delete: бұрынғы студенттердің нәтижелері жоғалып кетпеуі үшін тест мұрағатталады."""
     deck = db.query(Deck).filter(Deck.id == deck_id, Deck.is_archived.is_(False)).first()
@@ -344,7 +443,7 @@ def archive_deck(deck_id: str, db: Session = Depends(get_db)):
 @router.get(
     "/decks/{deck_id}/results",
     response_model=list[QuizAttemptOut],
-    dependencies=[Depends(require_admin)],
+    dependencies=ADMIN_DEPS,
 )
 def list_deck_results(deck_id: str, db: Session = Depends(get_db)):
     """Әкімші панелі: әр қатысушының аты, attempt_id, бастаған/аяқтаған уақыты және жауаптары."""
@@ -352,6 +451,7 @@ def list_deck_results(deck_id: str, db: Session = Depends(get_db)):
     if not deck:
         raise HTTPException(status_code=404, detail="Материал табылмады")
 
+    sync_stale_attempts(db)
     attempts = (
         db.query(QuizAttempt)
         .filter(QuizAttempt.deck_id == deck_id)
@@ -364,7 +464,7 @@ def list_deck_results(deck_id: str, db: Session = Depends(get_db)):
 @router.get(
     "/results/{attempt_id}",
     response_model=QuizAttemptOut,
-    dependencies=[Depends(require_admin)],
+    dependencies=ADMIN_DEPS,
 )
 def get_result_by_id(attempt_id: str, db: Session = Depends(get_db)):
     attempt = db.query(QuizAttempt).filter(QuizAttempt.id == attempt_id).first()
@@ -373,8 +473,22 @@ def get_result_by_id(attempt_id: str, db: Session = Depends(get_db)):
     return format_attempt_out(attempt)
 
 
+@router.post(
+    "/results/{attempt_id}/stop",
+    response_model=QuizAttemptOut,
+    dependencies=ADMIN_DEPS,
+)
+def stop_result_attempt(attempt_id: str, db: Session = Depends(get_db)):
+    """Белсенді in_progress тест сессиясын әкімші тарапынан мәжбүрлі тоқтату."""
+    return stop_participant_attempt(db, attempt_id)
+
+
 # --- КАРТОЧКАЛАР (FLASHCARDS) ---
-@router.get("/decks/{deck_id}/flashcards", response_model=list[FlashcardStudyItem])
+@router.get(
+    "/decks/{deck_id}/flashcards",
+    response_model=list[FlashcardStudyItem],
+    dependencies=ADMIN_DEPS,
+)
 def get_flashcards(deck_id: str, only_review: bool = False, db: Session = Depends(get_db)):
     deck = db.query(Deck).filter(Deck.id == deck_id, Deck.is_archived.is_(False)).first()
     if not deck:
@@ -401,7 +515,10 @@ def get_flashcards(deck_id: str, only_review: bool = False, db: Session = Depend
     return result
 
 
-@router.post("/decks/{deck_id}/flashcards/{item_id}/mark")
+@router.post(
+    "/decks/{deck_id}/flashcards/{item_id}/mark",
+    dependencies=ADMIN_DEPS,
+)
 def mark_flashcard(
     deck_id: str,
     item_id: str,
@@ -438,7 +555,10 @@ def mark_flashcard(
     return {"item_id": item_id, "status": prog.status, "review_count": prog.review_count}
 
 
-@router.post("/decks/{deck_id}/flashcards/reset")
+@router.post(
+    "/decks/{deck_id}/flashcards/reset",
+    dependencies=ADMIN_DEPS,
+)
 def reset_flashcards(deck_id: str, db: Session = Depends(get_db)):
     db.query(FlashcardProgress).filter(FlashcardProgress.deck_id == deck_id).delete()
     db.commit()
@@ -452,9 +572,10 @@ def reset_flashcards(deck_id: str, db: Session = Depends(get_db)):
 @router.get(
     "/results",
     response_model=list[QuizAttemptOut],
-    dependencies=[Depends(require_admin)],
+    dependencies=ADMIN_DEPS,
 )
 def list_all_results(db: Session = Depends(get_db)):
+    sync_stale_attempts(db)
     attempts = (
         db.query(QuizAttempt)
         .order_by(QuizAttempt.started_at.desc())
@@ -495,32 +616,30 @@ def check_public_answer(
     x_attempt_token: str | None = Header(default=None),
     db: Session = Depends(get_db),
 ):
-    session = resume_participant_attempt(db, attempt_id, x_attempt_token)
-    item = (
-        db.query(StudyItem)
-        .filter(
-            StudyItem.id == req.item_id,
-            StudyItem.deck_id == session.deck_id,
-            StudyItem.item_type == "mcq",
-        )
-        .first()
+    """
+    Бұрынғы клиенттермен үйлесімділік үшін. Жауапты негізгі /answer логикасы арқылы
+    бекітеді (құлыптайды) — сондықтан бір сұрақты қайта-қайта тексеріп дұрыс
+    жауапты алдын ала біліп алу мүмкін емес.
+    """
+    res = answer_single_question(
+        db,
+        attempt_id,
+        QuizSingleAnswerRequest(item_id=req.item_id, selected_keys=req.selected_keys),
+        x_attempt_token,
     )
-    if not item:
-        raise HTTPException(status_code=404, detail="Сұрақ табылмады")
-
-    correct_keys = item.payload.get("correct_keys", [])
-    is_correct = sorted(req.selected_keys) == sorted(correct_keys)
     return {
-        "item_id": item.id,
-        "is_correct": is_correct,
-        "correct_keys": correct_keys,
+        "item_id": res.item_id,
+        "is_correct": res.is_correct,
+        "is_partial": res.is_partial,
+        "correct_keys": res.correct_keys,
+        "selected_keys": res.selected_keys,
     }
 
 
 @router.get(
     "/decks/{deck_id}/quiz",
     response_model=QuizSessionOut,
-    dependencies=[Depends(require_admin)],
+    dependencies=ADMIN_DEPS,
 )
 def start_admin_quiz(deck_id: str, db: Session = Depends(get_db)):
     deck = (
@@ -536,21 +655,33 @@ def start_admin_quiz(deck_id: str, db: Session = Depends(get_db)):
 @router.post(
     "/decks/{deck_id}/quiz/submit",
     response_model=QuizAttemptOut,
-    dependencies=[Depends(require_admin)],
+    dependencies=ADMIN_DEPS,
 )
 def submit_admin_quiz(
     deck_id: str,
     req: QuizSubmitRequest,
+    attempt_id: str | None = None,
     db: Session = Depends(get_db),
 ):
-    latest_attempt = (
-        db.query(QuizAttempt)
-        .filter(QuizAttempt.deck_id == deck_id, QuizAttempt.status == "in_progress")
-        .order_by(QuizAttempt.started_at.desc())
-        .first()
-    )
-    if not latest_attempt:
+    target_attempt_id = attempt_id or req.attempt_id
+    if target_attempt_id:
+        target_attempt = (
+            db.query(QuizAttempt)
+            .filter(
+                QuizAttempt.id == target_attempt_id,
+                QuizAttempt.deck_id == deck_id,
+            )
+            .first()
+        )
+    else:
+        target_attempt = (
+            db.query(QuizAttempt)
+            .filter(QuizAttempt.deck_id == deck_id, QuizAttempt.status == "in_progress")
+            .order_by(QuizAttempt.started_at.desc())
+            .first()
+        )
+    if not target_attempt:
         raise HTTPException(status_code=404, detail="Белсенді тест сессиясы табылмады")
     return submit_participant_attempt(
-        db, latest_attempt.id, req, None, skip_token_check=True
+        db, target_attempt.id, req, None, skip_token_check=True
     )

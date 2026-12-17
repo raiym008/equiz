@@ -1,0 +1,859 @@
+.pq-shell {
+  min-height: 100vh;
+  min-height: 100dvh;
+  background: linear-gradient(160deg, #0f172a 0%, #1e1b4b 55%, #0f172a 100%);
+  color: #f8fafc;
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  padding: 14px 14px max(16px, env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow-x: hidden;
+}
+
+.pq-shell *,
+.pq-shell *::before,
+.pq-shell *::after {
+  box-sizing: border-box;
+}
+
+/* Жоғарғы бренд және қатысушы аты */
+.pq-header {
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.pq-logo {
+  font-size: 1.2rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: #f8fafc;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pq-logo-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #38bdf8;
+}
+
+.pq-main {
+  flex: 1;
+  width: 100%;
+  max-width: 860px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+/* Таза әрі қарапайым карточка беті */
+.pq-glass-card {
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  padding: 22px 20px;
+  color: #f8fafc;
+}
+
+.pq-start-card {
+  width: 100%;
+  max-width: 440px;
+  margin: 0 auto;
+}
+
+.pq-title {
+  margin: 0 0 8px;
+  font-size: 1.45rem;
+  font-weight: 800;
+  line-height: 1.25;
+  color: #f8fafc;
+  letter-spacing: -0.02em;
+}
+
+.pq-desc {
+  margin: 0 0 16px;
+  font-size: 0.92rem;
+  color: #cbd5e1;
+  line-height: 1.5;
+}
+
+.pq-badges-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 20px;
+}
+
+.pq-info-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  color: #e2e8f0;
+}
+
+.pq-info-pill.accent {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.3);
+  color: #7dd3fc;
+}
+
+.pq-field-label {
+  display: block;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: #e2e8f0;
+  margin-bottom: 8px;
+}
+
+.pq-name-input {
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(255, 255, 255, 0.2);
+  background: rgba(15, 23, 42, 0.65);
+  color: #f8fafc;
+  font-size: 16px;
+  font-weight: 600;
+  outline: none;
+  margin-bottom: 16px;
+  transition: border-color 150ms ease;
+}
+
+.pq-name-input::placeholder {
+  color: #94a3b8;
+  font-weight: 500;
+}
+
+.pq-name-input:focus {
+  border-color: #60a5fa;
+}
+
+.pq-error-banner {
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(248, 113, 113, 0.4);
+  color: #fecaca;
+  padding: 11px 14px;
+  border-radius: 12px;
+  font-size: 0.88rem;
+  font-weight: 600;
+  margin-bottom: 14px;
+}
+
+/* Негізгі әрекет батырмасы */
+.pq-cta-btn {
+  width: 100%;
+  min-height: 52px;
+  padding: 13px 20px;
+  border-radius: 14px;
+  border: none;
+  border-bottom: 3px solid #15803d;
+  background: #22c55e;
+  color: #ffffff;
+  font-size: 1rem;
+  font-weight: 700;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 150ms ease, background-color 150ms ease, opacity 150ms ease;
+}
+
+.pq-cta-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.pq-cta-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.pq-cta-btn.blue {
+  background: #3b82f6;
+  border-bottom-color: #1d4ed8;
+}
+
+/* Белсенді тест сахнасы */
+.pq-stage {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  flex: 1;
+}
+
+.pq-hud {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pq-hud-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.pq-hud-left,
+.pq-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.pq-counter-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #f8fafc;
+  font-variant-numeric: tabular-nums;
+}
+
+.pq-score-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(59, 130, 246, 0.2);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #bfdbfe;
+  font-variant-numeric: tabular-nums;
+}
+
+.pq-streak-pill {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(249, 115, 22, 0.22);
+  border: 1px solid rgba(251, 146, 60, 0.45);
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #fde68a;
+}
+
+.pq-timer-badge {
+  padding: 5px 11px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.09);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  font-size: 0.84rem;
+  font-weight: 700;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color: #e2e8f0;
+}
+
+.pq-timer-badge.danger {
+  background: rgba(239, 68, 68, 0.22);
+  border-color: rgba(248, 113, 113, 0.55);
+  color: #fecaca;
+}
+
+.pq-progress-track {
+  width: 100%;
+  height: 6px;
+  background: rgba(255, 255, 255, 0.12);
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.pq-progress-fill {
+  height: 100%;
+  background: #3b82f6;
+  border-radius: 999px;
+  transition: width 150ms ease;
+}
+
+/* Сұрақ карточкасы */
+.pq-question-card {
+  position: relative;
+  overflow: hidden;
+  padding: 20px 18px 22px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 12px;
+}
+
+.pq-multi-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: rgba(245, 158, 11, 0.18);
+  border: 1px solid rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.pq-q-images {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+.pq-q-img {
+  max-height: 30vh;
+  width: auto;
+  max-width: 100%;
+  object-fit: contain;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.pq-q-text {
+  margin: 0;
+  font-size: 1.18rem;
+  font-weight: 700;
+  line-height: 1.45;
+  color: #f8fafc;
+  white-space: pre-line;
+  max-width: 720px;
+}
+
+/* Тыныш статус жолағы (сұрақ ішінде) */
+.pq-status-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 12px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.pq-status-line.is-correct {
+  background: rgba(34, 197, 94, 0.2);
+  border: 1px solid rgba(74, 222, 128, 0.45);
+  color: #bbf7d0;
+}
+
+.pq-status-line.is-partial {
+  background: rgba(245, 158, 11, 0.2);
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.pq-status-line.is-wrong {
+  background: rgba(239, 68, 68, 0.2);
+  border: 1px solid rgba(248, 113, 113, 0.45);
+  color: #fecaca;
+}
+
+/* Жіңішке әрі байсалды авто-өту жолағы */
+.pq-advance-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.1);
+}
+
+.pq-advance-fill {
+  height: 100%;
+  width: 100%;
+  background: #22c55e;
+  transform-origin: left center;
+  animation: pqShrinkBar var(--pq-pause-ms, 2000ms) linear forwards;
+}
+
+.pq-advance-fill.is-wrong {
+  background: #ef4444;
+}
+
+/* Түрлі-түсті нұсқа карточкалары (таза, 3D артық көлеңкесіз) */
+.pq-options-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 11px;
+  width: 100%;
+}
+
+.pq-opt-btn {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  min-height: 58px;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-bottom-width: 3px;
+  color: #ffffff;
+  font-size: 16px;
+  font-weight: 700;
+  line-height: 1.38;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  outline: none;
+  user-select: none;
+  transition: transform 150ms ease, opacity 150ms ease, background-color 150ms ease, border-color 150ms ease;
+}
+
+.pq-opt-btn:focus-visible {
+  box-shadow: 0 0 0 2px #ffffff;
+}
+
+.pq-opt-btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.pq-opt-btn:disabled {
+  cursor: default;
+}
+
+/* A-E түстік жүйесі */
+.pq-opt-btn.tone-0 {
+  background: #3b82f6;
+  border-bottom-color: #1d4ed8;
+}
+
+.pq-opt-btn.tone-1 {
+  background: #8b5cf6;
+  border-bottom-color: #6d28d9;
+}
+
+.pq-opt-btn.tone-2 {
+  background: #f97316;
+  border-bottom-color: #c2410c;
+}
+
+.pq-opt-btn.tone-3 {
+  background: #06b6d4;
+  border-bottom-color: #0e7490;
+}
+
+.pq-opt-btn.tone-4 {
+  background: #ec4899;
+  border-bottom-color: #be185d;
+}
+
+/* Тек desktop hover — мобильдіде жабысып қалмайды */
+@media (hover: hover) and (pointer: fine) {
+  .pq-opt-btn:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+  .pq-cta-btn:hover:not(:disabled) {
+    filter: brightness(1.06);
+  }
+}
+
+/* Multi-select таңдалған күй */
+.pq-opt-btn.is-picked {
+  border-color: #ffffff;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.9);
+}
+
+/* Семантикалық кері байланыс түстері (жарқын емес, анық) */
+.pq-opt-btn.fb-correct {
+  background: #22c55e !important;
+  border-color: #16a34a !important;
+  border-bottom-color: #15803d !important;
+  opacity: 1 !important;
+}
+
+.pq-opt-btn.fb-wrong {
+  background: #ef4444 !important;
+  border-color: #dc2626 !important;
+  border-bottom-color: #b91c1c !important;
+  opacity: 1 !important;
+}
+
+.pq-opt-btn.fb-missed {
+  background: #f59e0b !important;
+  border-color: #d97706 !important;
+  border-bottom-color: #b45309 !important;
+  opacity: 1 !important;
+}
+
+.pq-opt-btn.fb-dimmed {
+  opacity: 0.28;
+}
+
+.pq-opt-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.pq-opt-letter {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: rgba(15, 23, 42, 0.25);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  color: #ffffff;
+  font-size: 0.85rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.pq-opt-checkbox {
+  width: 24px;
+  height: 24px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.28);
+  border: 2px solid rgba(255, 255, 255, 0.72);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.pq-opt-btn.is-picked .pq-opt-checkbox {
+  background: #ffffff;
+  border-color: #ffffff;
+  color: #0f172a;
+}
+
+.pq-opt-text {
+  flex: 1;
+  word-break: break-word;
+}
+
+.pq-opt-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pq-multi-submit-wrap {
+  margin-top: 2px;
+}
+
+/* Емтихан fallback басқаруы */
+.pq-exam-nav {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+}
+
+.pq-exam-prev {
+  min-height: 50px;
+  padding: 12px 18px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: #f8fafc;
+  font-size: 0.94rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.pq-exam-prev:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+/* Нәтиже экраны */
+.pq-result-wrap {
+  width: 100%;
+  max-width: 720px;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.pq-result-hero {
+  text-align: center;
+  padding: 24px 20px;
+}
+
+.pq-result-name {
+  font-size: 1.4rem;
+  font-weight: 800;
+  margin: 6px 0 18px;
+  color: #f8fafc;
+}
+
+.pq-ring-area {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  margin-bottom: 18px;
+}
+
+.pq-ring-box {
+  position: relative;
+  width: 104px;
+  height: 104px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pq-ring-svg {
+  width: 104px;
+  height: 104px;
+  transform: rotate(-90deg);
+}
+
+.pq-ring-bg {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 8;
+}
+
+.pq-ring-val {
+  fill: none;
+  stroke: #22c55e;
+  stroke-width: 8;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 250ms ease;
+}
+
+.pq-ring-pct {
+  position: absolute;
+  font-size: 1.3rem;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.pq-result-stats {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+  text-align: left;
+}
+
+.pq-stat-tile {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 12px;
+  padding: 12px 14px;
+}
+
+.pq-stat-num {
+  font-size: 1.12rem;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.pq-stat-lbl {
+  font-size: 0.76rem;
+  color: #94a3b8;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+/* Барлық сұрақтар тізімі (толық ашық күйде) */
+.pq-review-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.pq-review-title {
+  margin: 0;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: #f8fafc;
+}
+
+.pq-filter-group {
+  display: inline-flex;
+  background: rgba(15, 23, 42, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 10px;
+  padding: 3px;
+  gap: 3px;
+}
+
+.pq-filter-btn {
+  border: none;
+  background: transparent;
+  color: #cbd5e1;
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 5px 11px;
+  border-radius: 7px;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+
+.pq-filter-btn.active {
+  background: #3b82f6;
+  color: #ffffff;
+  font-weight: 700;
+}
+
+.pq-review-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.pq-rev-item {
+  background: rgba(15, 23, 42, 0.5);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-left-width: 4px;
+  border-radius: 14px;
+  padding: 14px;
+}
+
+.pq-rev-item.is-correct {
+  border-left-color: #22c55e;
+  background: rgba(34, 197, 94, 0.08);
+}
+
+.pq-rev-item.is-partial {
+  border-left-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.pq-rev-item.is-wrong {
+  border-left-color: #ef4444;
+  background: rgba(239, 68, 68, 0.08);
+}
+
+.pq-rev-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.pq-rev-q {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: #f8fafc;
+  line-height: 1.4;
+}
+
+.pq-rev-badge {
+  font-size: 0.74rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pq-rev-badge.is-correct {
+  background: rgba(34, 197, 94, 0.22);
+  color: #bbf7d0;
+}
+
+.pq-rev-badge.is-partial {
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+}
+
+.pq-rev-badge.is-wrong {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fecaca;
+}
+
+.pq-rev-opt {
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 0.88rem;
+  margin-top: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+}
+
+.pq-rev-opt.ok {
+  background: rgba(34, 197, 94, 0.18);
+  border-color: rgba(74, 222, 128, 0.4);
+  color: #dcfce7;
+  font-weight: 700;
+}
+
+.pq-rev-opt.bad {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(248, 113, 113, 0.42);
+  color: #fee2e2;
+  font-weight: 700;
+}
+
+.pq-rev-opt.missed {
+  background: rgba(245, 158, 11, 0.18);
+  border-color: rgba(251, 191, 36, 0.42);
+  color: #fef3c7;
+  font-weight: 700;
+}
+
+/* Desktop (2 бағана) */
+@media (min-width: 768px) {
+  .pq-shell {
+    padding: 22px 24px 32px;
+  }
+  .pq-q-text {
+    font-size: 1.35rem;
+  }
+  .pq-options-grid {
+    grid-template-columns: repeat(2, 1fr);
+    gap: 13px;
+  }
+  .pq-opt-btn {
+    min-height: 74px;
+    padding: 16px 18px;
+  }
+  .pq-result-stats {
+    grid-template-columns: repeat(4, 1fr);
+  }
+}
+
+@keyframes pqShrinkBar {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}

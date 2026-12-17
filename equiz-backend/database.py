@@ -81,7 +81,7 @@ def run_safe_migrations() -> None:
             for (deck_id,) in rows:
                 conn.execute(
                     text("UPDATE decks SET share_code = :code WHERE id = :id"),
-                    {"code": secrets.token_urlsafe(6), "id": deck_id},
+                    {"code": secrets.token_urlsafe(16), "id": deck_id},
                 )
             conn.execute(
                 text("CREATE UNIQUE INDEX IF NOT EXISTS ix_decks_share_code ON decks (share_code)")
@@ -89,7 +89,9 @@ def run_safe_migrations() -> None:
 
         # 2. QUIZ_ATTEMPTS кестесін жаңарту
         if "quiz_attempts" in existing_tables:
-            att_cols = {c["name"] for c in inspector.get_columns("quiz_attempts")}
+            att_col_list = inspector.get_columns("quiz_attempts")
+            att_cols = {c["name"] for c in att_col_list}
+            ts_col_type = "TIMESTAMP" if is_sqlite else "TIMESTAMPTZ"
 
             if "participant_name" not in att_cols:
                 conn.execute(
@@ -108,12 +110,17 @@ def run_safe_migrations() -> None:
                     text(f"ALTER TABLE quiz_attempts ADD COLUMN question_order {json_col_type} NOT NULL DEFAULT '[]'")
                 )
             if "started_at" not in att_cols:
-                conn.execute(text("ALTER TABLE quiz_attempts ADD COLUMN started_at TIMESTAMP"))
+                conn.execute(text(f"ALTER TABLE quiz_attempts ADD COLUMN started_at {ts_col_type}"))
                 conn.execute(
                     text("UPDATE quiz_attempts SET started_at = created_at WHERE started_at IS NULL")
                 )
+            if "last_active_at" not in att_cols:
+                conn.execute(text(f"ALTER TABLE quiz_attempts ADD COLUMN last_active_at {ts_col_type}"))
+            conn.execute(
+                text("UPDATE quiz_attempts SET last_active_at = started_at WHERE last_active_at IS NULL AND started_at IS NOT NULL")
+            )
             if "finished_at" not in att_cols:
-                conn.execute(text("ALTER TABLE quiz_attempts ADD COLUMN finished_at TIMESTAMP"))
+                conn.execute(text(f"ALTER TABLE quiz_attempts ADD COLUMN finished_at {ts_col_type}"))
                 conn.execute(
                     text("UPDATE quiz_attempts SET finished_at = created_at WHERE status = 'completed' AND finished_at IS NULL")
                 )
@@ -125,3 +132,9 @@ def run_safe_migrations() -> None:
                 conn.execute(
                     text(f"ALTER TABLE quiz_attempts ADD COLUMN meta {json_col_type} NOT NULL DEFAULT '{{}}'")
                 )
+            if not is_sqlite:
+                score_col = next((c for c in att_col_list if c["name"] == "score"), None)
+                if score_col and "int" in str(score_col.get("type", "")).lower():
+                    conn.execute(
+                        text("ALTER TABLE quiz_attempts ALTER COLUMN score TYPE DOUBLE PRECISION USING score::double precision")
+                    )

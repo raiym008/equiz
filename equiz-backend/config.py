@@ -43,10 +43,31 @@ R2_BUCKET_NAME = os.getenv("R2_BUCKET_NAME", "").strip()
 R2_PUBLIC_URL = os.getenv("R2_PUBLIC_URL", "").strip().rstrip("/")
 
 # Қауіпсіздік және шектеулер
-SECRET_KEY = os.getenv("SECRET_KEY", "change-this-secret-key-in-production")
-# Егер бос болса — локалды режимде әкімші панель ашық тұрады;
-# Production-да орнатсаңыз — әкімші маршруттары X-Admin-Key талап етеді
-ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "")
+IS_PRODUCTION = os.getenv("IS_PRODUCTION", "false").strip().lower() == "true"
+
+_raw_allowed_origins = os.getenv("ALLOWED_ORIGINS", "")
+ALLOWED_ORIGINS: list[str] = [
+    origin.strip().rstrip("/")
+    for origin in _raw_allowed_origins.split(",")
+    if origin.strip()
+]
+if not ALLOWED_ORIGINS and not IS_PRODUCTION:
+    ALLOWED_ORIGINS = ["http://localhost:5173", "http://127.0.0.1:5173"]
+
+EXPOSE_LOCAL_UPLOADS = os.getenv("EXPOSE_LOCAL_UPLOADS", "false").strip().lower() == "true"
+STORE_RAW_DOCX = os.getenv("STORE_RAW_DOCX", "false").strip().lower() == "true"
+
+SECRET_KEY = os.getenv("SECRET_KEY", "change-this-secret-key-in-production").strip()
+# Егер бос болса — локалды режимде (IS_PRODUCTION=false) ғана әкімші панель ашық тұрады;
+# Production-да ADMIN_API_KEY бос болса fail-closed (503) қайтарады, орнатылса X-Admin-Key талап етеді
+ADMIN_API_KEY = os.getenv("ADMIN_API_KEY", "").strip()
+
+if IS_PRODUCTION and (
+    not SECRET_KEY or SECRET_KEY == "change-this-secret-key-in-production"
+):
+    raise RuntimeError(
+        "IS_PRODUCTION=true режимінде қауіпсіз SECRET_KEY орнатылуы міндетті!"
+    )
 
 MAX_UPLOAD_SIZE_MB = float(os.getenv("MAX_UPLOAD_SIZE_MB", "0.5"))
 MAX_DOCX_SIZE_BYTES = 512 * 1024  # 0.5 MB strict cap

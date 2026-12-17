@@ -62,6 +62,45 @@ _OPT_LETTER_MAP = {
 _OPT_MARKER_RE = re.compile(
     r"(^|\s)([\u0410\u0430\u0411\u0431\u0412\u0432\u0421\u0441\u0414\u0434\u0415\u0435A-Ea-e])\)"
 )
+_ANSWER_CYR_MAP = str.maketrans("АБВСДЕГ", "ABBCDEF")
+
+
+def _parse_answer_keys(raw_ans: str, available_options: dict[str, str]) -> list[str]:
+    """
+    'Дұрыс жауап:' жолынан бір немесе бірнеше жауап әріптерін таниды:
+    мысалы: 'A', 'A, C', 'A C', 'А, В', 'A;C', 'A, B, D', 'AC'.
+    """
+    translated = raw_ans.strip().upper().translate(_ANSWER_CYR_MAP)
+    if not translated:
+        return []
+
+    tokens = [
+        tok.strip(").:-–—*+[]\"'«»")
+        for tok in re.split(r"[\s,;+/|]+", translated)
+        if tok.strip(").:-–—*+[]\"'«»")
+    ]
+
+    extracted: list[str] = []
+    for tok in tokens:
+        if len(tok) == 1 and "A" <= tok <= "Z":
+            if tok in available_options and tok not in extracted:
+                extracted.append(tok)
+
+    if extracted:
+        return extracted
+
+    # 'AC' немесе 'ABC' сияқты бос орынсыз жазылған жағдай
+    first_tok = tokens[0] if tokens else ""
+    if first_tok and all("A" <= ch <= "Z" for ch in first_tok) and len(first_tok) <= len(available_options):
+        for ch in first_tok:
+            if ch in available_options and ch not in extracted:
+                extracted.append(ch)
+        if extracted:
+            return extracted
+
+    if len(translated) >= 1 and translated[0] in available_options:
+        return [translated[0]]
+    return []
 
 
 def _normalize_option_letters(text: str) -> str:
@@ -235,18 +274,19 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
     current_question_text: list[str] = []
     current_question_images: list[str] = []
     current_options: dict[str, str] = {}
-    current_correct: str | None = None
+    current_correct_keys: list[str] = []
     current_bold_correct: list[str] = []
 
     def save_current_question() -> None:
         nonlocal has_active_question, current_is_numbered, current_is_tag_mode
         nonlocal current_question_text, current_question_images
-        nonlocal current_options, current_correct, current_bold_correct
+        nonlocal current_options, current_correct_keys, current_bold_correct
 
         if (current_question_text or current_question_images) and len(current_options) >= 2:
             correct_keys: list[str] = []
-            if current_correct and current_correct in current_options:
-                correct_keys.append(current_correct)
+            for k in current_correct_keys:
+                if k in current_options and k not in correct_keys:
+                    correct_keys.append(k)
             if 0 < len(current_bold_correct) < len(current_options):
                 for k in current_bold_correct:
                     if k in current_options and k not in correct_keys:
@@ -269,7 +309,7 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
         current_question_text.clear()
         current_question_images.clear()
         current_options.clear()
-        current_correct = None
+        current_correct_keys.clear()
         current_bold_correct.clear()
 
     def flush_post_option_images_to_pending() -> None:
@@ -344,23 +384,34 @@ def parse_universal_equiz(file_path: str, deck_id: str | None = None) -> list[di
 
                 letter = _next_available_letter(current_options)
                 opt_text = v_tag_match.group(1).strip()
+                if opt_text.endswith("*") or opt_text.endswith("+"):
+                    opt_text = opt_text[:-1].rstrip()
+                    if letter not in current_bold_correct:
+                        current_bold_correct.append(letter)
                 current_options[letter] = opt_text
-                # <variant> форматында бірінші нұсқа ("A") әрқашан дұрыс жауап болып есептеледі
-                if len(current_options) == 1 and not current_correct:
-                    current_correct = letter
+                # <variant> форматында бірінші нұсқа ("A") әдепкі дұрыс жауап болып есептеледі
+                if len(current_options) == 1 and not current_correct_keys and not current_bold_correct:
+                    current_correct_keys.append(letter)
                 continue
 
-            # 1. "Дұрыс жауап:" жолын анықтау (сұрақ блогын аяқтайды)
+            # 1. "Дұрыс жауап:" жолын анықтау (сұрақ блогын аяқтайды; A, C / A C / А, В / A;C қолдайды)
             if seg_text.lower().startswith("дұрыс жауап"):
                 if len(current_options) > 0:
                     if post_option_images:
                         current_question_images.extend(post_option_images)
                         post_option_images.clear()
-                    raw_ans = seg_text.split(":", 1)[-1].strip().upper()
-                    cyr_map = str.maketrans("АБВСДЕ", "ABBCDE")
-                    ans = raw_ans.translate(cyr_map)
-                    if len(ans) >= 1 and ans[0] in "ABCDE":
-                        current_correct = ans[0]
+                    if ":" in seg_text:
+                        raw_ans = seg_text.split(":", 1)[-1]
+                    else:
+                        raw_ans = re.sub(
+                            r"^дұрыс\s+жауап\w*\s*[:\-–—]?\s*",
+                            "",
+                            seg_text,
+                            flags=re.IGNORECASE,
+                        )
+                    parsed_keys = _parse_answer_keys(raw_ans, current_options)
+                    if parsed_keys:
+                        current_correct_keys = parsed_keys
                     save_current_question()
                 flush_post_option_images_to_pending()
                 if seg_images:

@@ -1,10 +1,11 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
-import type { QuizAttemptOut } from '../types';
+import type { QuizAttemptOut, QuizAttemptStatus } from '../types';
 import Layout from '../components/Layout';
 import { resultService } from '../services/result.service';
 
-function formatDateTime(iso: string): string {
+function formatDateTime(iso: string | null | undefined): string {
+  if (!iso) return '—';
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return iso;
   return d.toLocaleString('kk-KZ', {
@@ -16,29 +17,50 @@ function formatDateTime(iso: string): string {
   });
 }
 
+function getStatusLabel(status: QuizAttemptStatus): string {
+  switch (status) {
+    case 'completed':
+      return 'Аяқталды';
+    case 'in_progress':
+      return 'Тапсырылуда…';
+    case 'abandoned':
+      return 'Үзілді';
+    case 'expired':
+      return 'Уақыты бітті';
+    case 'stopped':
+      return 'Тоқтатылды';
+    default:
+      return status;
+  }
+}
+
 const Results: React.FC = () => {
   const navigate = useNavigate();
   const [results, setResults] = useState<QuizAttemptOut[]>([]);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [selectedResultId, setSelectedResultId] = useState<string | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
+  const [stoppingId, setStoppingId] = useState<string | null>(null);
+
+  const loadResults = useCallback(async (signal?: AbortSignal) => {
+    setLoading(true);
+    try {
+      const data = await resultService.listResults(signal);
+      setResults(data);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+    } finally {
+      if (!signal?.aborted) {
+        setLoading(false);
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const controller = new AbortController();
-    setLoading(true);
-    resultService
-      .listResults(controller.signal)
-      .then((data) => setResults(data))
-      .catch((err) => {
-        if (err instanceof DOMException && err.name === 'AbortError') return;
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
-      });
+    loadResults(controller.signal);
     return () => controller.abort();
-  }, []);
+  }, [loadResults]);
 
   useEffect(() => {
     const handleClickOutside = () => setSelectedResultId(null);
@@ -46,20 +68,38 @@ const Results: React.FC = () => {
     return () => document.removeEventListener('click', handleClickOutside);
   }, []);
 
-  const filteredResults = results.filter((r) =>
-    r.deck_title.toLowerCase().includes(searchQuery.trim().toLowerCase())
+  const handleStopAttempt = async (e: React.MouseEvent, attemptId: string) => {
+    e.stopPropagation();
+    if (stoppingId) return;
+    setStoppingId(attemptId);
+    try {
+      await resultService.stopAttempt(attemptId);
+      await loadResults();
+    } catch {
+      // ignore error
+    } finally {
+      setStoppingId(null);
+    }
+  };
+
+  const q = searchQuery.trim().toLowerCase();
+  const filteredResults = results.filter(
+    (r) =>
+      r.deck_title.toLowerCase().includes(q) ||
+      (r.participant_name || '').toLowerCase().includes(q)
   );
 
-  // Жалпы статистиканы есептеу
   const totalAttempts = results.length;
+  const activeCount = results.filter((r) => r.status === 'in_progress').length;
+  const completedResults = results.filter((r) => r.status === 'completed');
   const averagePercent =
-    totalAttempts > 0
+    completedResults.length > 0
       ? Math.round(
-          results.reduce((acc, r) => {
+          completedResults.reduce((acc, r) => {
             const score = r.score ?? 0;
             const maxScore = r.max_score ?? 0;
             return acc + (maxScore > 0 ? (score / maxScore) * 100 : 0);
-          }, 0) / totalAttempts
+          }, 0) / completedResults.length
         )
       : 0;
 
@@ -67,6 +107,11 @@ const Results: React.FC = () => {
     <Layout>
       <style>{`
         .results-header-row {
+          display: flex;
+          justify-content: space-between;
+          align-items: flex-start;
+          gap: 16px;
+          flex-wrap: wrap;
           margin-bottom: 24px;
         }
         .page-heading {
@@ -81,9 +126,24 @@ const Results: React.FC = () => {
           font-size: 0.95rem;
           color: #64748b;
         }
+        .btn-refresh-results {
+          background: #ffffff;
+          border: 1px solid #e2e8f0;
+          color: #1e293b;
+          padding: 9px 16px;
+          border-radius: 10px;
+          font-size: 0.88rem;
+          font-weight: 600;
+          cursor: pointer;
+          transition: all var(--eq-transition, 180ms ease);
+        }
+        .btn-refresh-results:hover {
+          background: var(--color-neutral-bg, #f8fafc);
+          border-color: #cbd5e1;
+        }
         .stats-grid {
           display: grid;
-          grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+          grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
           gap: 16px;
           margin-bottom: 24px;
         }
@@ -107,27 +167,83 @@ const Results: React.FC = () => {
         }
         .result-clickable { cursor: pointer; user-select: none; }
         .clean-table tbody tr.result-clickable.selected { background: #e8f1ff; }
-        .progress-cell { display: flex; align-items: center; gap: 14px; min-width: 210px; }
-        .progress-percent { font-weight: 700; font-size: 0.92rem; color: #0f172a; width: 52px; flex-shrink: 0; }
+        .participant-sub {
+          font-size: 0.8rem;
+          color: #64748b;
+          font-weight: 500;
+          margin-top: 2px;
+        }
+        .progress-cell { display: flex; align-items: center; gap: 12px; min-width: 185px; }
+        .progress-percent { font-weight: 700; font-size: 0.9rem; color: #0f172a; min-width: 56px; flex-shrink: 0; }
         .progress-track { flex: 1; height: 8px; background: #e2e8f0; border-radius: 999px; overflow: hidden; }
-        .progress-fill { height: 100%; background: #2563eb; border-radius: 999px; }
+        .progress-fill {
+          height: 100%;
+          background: var(--color-primary, #2563eb);
+          border-radius: 999px;
+          transition: width 220ms ease;
+        }
+        .row-actions {
+          display: inline-flex;
+          align-items: center;
+          justify-content: flex-end;
+          gap: 8px;
+        }
         .btn-detail {
-          background: #ebf3ff;
-          color: #2563eb;
-          border: none;
+          background: var(--color-primary-soft, #eff6ff);
+          color: var(--color-primary, #2563eb);
+          border: 1px solid var(--color-primary-bg, #dbeafe);
           padding: 7px 14px;
           border-radius: 8px;
-          font-size: 0.84rem;
+          font-size: 0.83rem;
           font-weight: 600;
           cursor: pointer;
           white-space: nowrap;
+          transition: all var(--eq-transition, 180ms ease);
         }
-        .btn-detail:hover { background: #dbeafe; }
+        .btn-detail:hover { background: var(--color-primary-bg, #dbeafe); }
+        .btn-stop-attempt {
+          background: var(--color-wrong-bg, #fee2e2);
+          color: var(--color-wrong, #dc2626);
+          border: 1px solid var(--color-wrong-border, #fca5a5);
+          padding: 7px 13px;
+          border-radius: 8px;
+          font-size: 0.83rem;
+          font-weight: 700;
+          cursor: pointer;
+          white-space: nowrap;
+          transition: all var(--eq-transition, 180ms ease);
+        }
+        .btn-stop-attempt:hover:not(:disabled) {
+          background: #fecaca;
+        }
+        .btn-stop-attempt:disabled {
+          opacity: 0.6;
+          cursor: not-allowed;
+        }
+        .late-tag {
+          display: inline-block;
+          margin-left: 6px;
+          padding: 3px 8px;
+          border-radius: 999px;
+          font-size: 0.73rem;
+          font-weight: 700;
+          background: var(--color-wrong-bg, #fee2e2);
+          color: var(--color-wrong, #dc2626);
+        }
       `}</style>
 
       <div className="results-header-row">
-        <h2 className="page-heading">Нәтижелер</h2>
-        <p className="page-sub">Тапсырылған барлық тесттер бойынша үлгерім тарихы</p>
+        <div>
+          <h2 className="page-heading">Нәтижелер</h2>
+          <p className="page-sub">Тапсырылған және белсенді тест сессияларының тарихы</p>
+        </div>
+        <button
+          type="button"
+          className="btn-refresh-results"
+          onClick={() => loadResults()}
+        >
+          ↻ Жаңарту
+        </button>
       </div>
 
       {results.length > 0 && (
@@ -137,8 +253,16 @@ const Results: React.FC = () => {
             <div className="stat-value">{totalAttempts}</div>
           </div>
           <div className="stat-card">
+            <div className="stat-label">Қазір тапсырылуда</div>
+            <div className="stat-value" style={{ color: 'var(--color-primary, #2563eb)' }}>
+              {activeCount}
+            </div>
+          </div>
+          <div className="stat-card">
             <div className="stat-label">Орташа көрсеткіш</div>
-            <div className="stat-value" style={{ color: '#2563eb' }}>{averagePercent}%</div>
+            <div className="stat-value" style={{ color: 'var(--color-correct, #16a34a)' }}>
+              {averagePercent}%
+            </div>
           </div>
         </div>
       )}
@@ -160,7 +284,7 @@ const Results: React.FC = () => {
             <input
               type="text"
               className="search-input"
-              placeholder="Тест атауын іздеу..."
+              placeholder="Тест немесе қатысушы аты..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
             />
@@ -178,20 +302,24 @@ const Results: React.FC = () => {
             <table className="clean-table">
               <thead>
                 <tr>
-                  <th>Тест атауы</th>
-                  <th>Тапсырылған күні</th>
+                  <th>Тест / Қатысушы</th>
+                  <th>Күйі</th>
+                  <th>Басталған уақыты</th>
                   <th>Нәтиже</th>
-                  <th style={{ textAlign: 'right' }}>Талдау</th>
+                  <th style={{ textAlign: 'right' }}>Әрекет</th>
                 </tr>
               </thead>
               <tbody>
                 {filteredResults.map((res) => {
-                  const resId = res.id ?? res.attempt_id;
+                  const resId = res.attempt_id || res.id || '';
                   const score = res.score ?? 0;
                   const maxScore = res.max_score ?? 0;
                   const percent =
                     maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
                   const isSelected = selectedResultId === resId;
+                  const isCompleted = res.status === 'completed';
+                  const isInProgress = res.status === 'in_progress';
+
                   return (
                     <tr
                       key={resId}
@@ -200,35 +328,69 @@ const Results: React.FC = () => {
                         e.stopPropagation();
                         setSelectedResultId(resId);
                       }}
-                      onDoubleClick={() => navigate(`/result/${resId}`)}
+                      onDoubleClick={() => {
+                        if (isCompleted) navigate(`/result/${resId}`);
+                      }}
                     >
-                      <td style={{ fontWeight: 600, color: '#0f172a' }}>{res.deck_title}</td>
+                      <td>
+                        <div style={{ fontWeight: 600, color: '#0f172a' }}>
+                          {res.deck_title}
+                        </div>
+                        <div className="participant-sub">
+                          {res.participant_name || 'Қатысушы'}
+                        </div>
+                      </td>
+                      <td>
+                        <span className={`eq-attempt-badge is-${res.status}`}>
+                          {isInProgress && <span className="eq-pulse-dot" />}
+                          {getStatusLabel(res.status)}
+                        </span>
+                        {res.is_late && <span className="late-tag">Кеш</span>}
+                      </td>
                       <td>
                         <span className="date-text">
-                          {formatDateTime(res.created_at ?? res.started_at)}
+                          {formatDateTime(res.started_at || res.created_at)}
                         </span>
                       </td>
                       <td>
-                        <div className="progress-cell">
-                          <span className="progress-percent">
-                            {score}/{maxScore}
-                          </span>
-                          <div className="progress-track">
-                            <div className="progress-fill" style={{ width: `${percent}%` }} />
+                        {isCompleted ? (
+                          <div className="progress-cell">
+                            <span className="progress-percent">
+                              {score}/{maxScore}
+                            </span>
+                            <div className="progress-track">
+                              <div className="progress-fill" style={{ width: `${percent}%` }} />
+                            </div>
                           </div>
-                        </div>
+                        ) : (
+                          <span style={{ color: '#94a3b8', fontWeight: 600 }}>—</span>
+                        )}
                       </td>
                       <td style={{ textAlign: 'right' }}>
-                        <button
-                          type="button"
-                          className="btn-detail"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            navigate(`/result/${resId}`);
-                          }}
-                        >
-                          Қарау
-                        </button>
+                        <div className="row-actions">
+                          {isInProgress && (
+                            <button
+                              type="button"
+                              className="btn-stop-attempt"
+                              disabled={stoppingId === resId}
+                              onClick={(e) => handleStopAttempt(e, resId)}
+                            >
+                              {stoppingId === resId ? 'Тоқтатылуда...' : 'Тоқтату'}
+                            </button>
+                          )}
+                          {isCompleted && (
+                            <button
+                              type="button"
+                              className="btn-detail"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                navigate(`/result/${resId}`);
+                              }}
+                            >
+                              Қарау
+                            </button>
+                          )}
+                        </div>
                       </td>
                     </tr>
                   );

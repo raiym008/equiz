@@ -59,7 +59,8 @@ const Result: React.FC = () => {
   const maxScore = result.max_score ?? 0;
   const percent = maxScore > 0 ? Math.round((score / maxScore) * 100) : 0;
   const correctQuestions = result.details.filter((d) => d.is_correct).length;
-  const wrongQuestions = result.details.length - correctQuestions;
+  const partialQuestions = result.details.filter((d) => !d.is_correct && d.is_partial).length;
+  const wrongQuestions = result.details.length - correctQuestions - partialQuestions;
   const ringRadius = 27;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringOffset = ringCircumference * (1 - percent / 100);
@@ -174,8 +175,9 @@ const Result: React.FC = () => {
           border-radius: 16px;
           padding: 20px 22px;
         }
-        .equiz-result-page .equiz-card-correct { border-left-color: #10b981; }
-        .equiz-result-page .equiz-card-wrong { border-left-color: #ef4444; }
+        .equiz-result-page .equiz-card-correct { border-left-color: var(--color-correct, #16a34a); }
+        .equiz-result-page .equiz-card-partial { border-left-color: var(--color-partial, #d97706); }
+        .equiz-result-page .equiz-card-wrong { border-left-color: var(--color-wrong, #dc2626); }
         .equiz-result-page .equiz-card-header {
           display: flex;
           align-items: center;
@@ -191,20 +193,29 @@ const Result: React.FC = () => {
           border-radius: 7px;
         }
         .equiz-result-page .equiz-status-ok {
-          background: #ecfdf5;
-          color: #059669;
-          border: 1px solid #bbf7d0;
+          background: var(--color-correct-bg, #dcfce7);
+          color: var(--color-correct, #16a34a);
+          border: 1px solid var(--color-correct-border, #86efac);
           font-size: 12.5px;
-          font-weight: 600;
+          font-weight: 700;
+          padding: 4px 12px;
+          border-radius: 999px;
+        }
+        .equiz-result-page .equiz-status-partial {
+          background: var(--color-partial-bg, #fef3c7);
+          color: var(--color-partial, #d97706);
+          border: 1px solid var(--color-partial-border, #fcd34d);
+          font-size: 12.5px;
+          font-weight: 700;
           padding: 4px 12px;
           border-radius: 999px;
         }
         .equiz-result-page .equiz-status-wrong {
-          background: #fee2e2;
-          color: #dc2626;
-          border: 1px solid #fecaca;
+          background: var(--color-wrong-bg, #fee2e2);
+          color: var(--color-wrong, #dc2626);
+          border: 1px solid var(--color-wrong-border, #fca5a5);
           font-size: 12.5px;
-          font-weight: 600;
+          font-weight: 700;
           padding: 4px 12px;
           border-radius: 999px;
         }
@@ -221,11 +232,25 @@ const Result: React.FC = () => {
           padding: 11px 14px;
           font-size: 14.5px;
         }
-        .equiz-result-page .equiz-opt-correct { background: #ecfdf5; border-color: #6ee7b7; color: #065f46; }
-        .equiz-result-page .equiz-opt-wrong { background: #fef2f2; border-color: #fca5a5; color: #991b1b; }
-        .equiz-result-page .tag { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 7px; }
-        .equiz-result-page .equiz-tag-wrong { color: #dc2626; background: rgba(254, 226, 226, 0.8); }
-        .equiz-result-page .equiz-tag-correct-solid { color: #fff; background: #10b981; }
+        .equiz-result-page .equiz-opt-correct {
+          background: var(--color-correct-bg, #dcfce7);
+          border-color: var(--color-correct-border, #86efac);
+          color: var(--color-correct-text, #14532d);
+        }
+        .equiz-result-page .equiz-opt-missed {
+          background: var(--color-partial-bg, #fef3c7);
+          border-color: var(--color-partial-border, #fcd34d);
+          color: var(--color-partial-text, #78350f);
+        }
+        .equiz-result-page .equiz-opt-wrong {
+          background: var(--color-wrong-bg, #fee2e2);
+          border-color: var(--color-wrong-border, #fca5a5);
+          color: var(--color-wrong-text, #7f1d1d);
+        }
+        .equiz-result-page .tag { font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 7px; white-space: nowrap; }
+        .equiz-result-page .equiz-tag-wrong { color: var(--color-wrong, #dc2626); background: rgba(254, 226, 226, 0.9); }
+        .equiz-result-page .equiz-tag-missed { color: var(--color-partial, #d97706); background: rgba(254, 243, 199, 0.95); }
+        .equiz-result-page .equiz-tag-correct-solid { color: #fff; background: var(--color-correct, #16a34a); }
         @media (max-width: 600px) {
           .equiz-result-page .equiz-stats-grid { grid-template-columns: 1fr; }
         }
@@ -288,13 +313,26 @@ const Result: React.FC = () => {
           <div
             key={item.item_id}
             className={`equiz-question-card ${
-              item.is_correct ? 'equiz-card-correct' : 'equiz-card-wrong'
+              item.is_correct
+                ? 'equiz-card-correct'
+                : item.is_partial
+                ? 'equiz-card-partial'
+                : 'equiz-card-wrong'
             }`}
           >
             <div className="equiz-card-header">
               <span className="equiz-q-num">#{idx + 1}</span>
-              <span className={item.is_correct ? 'equiz-status-ok' : 'equiz-status-wrong'}>
-                {item.is_correct ? 'Дұрыс' : 'Қате'} · {item.points_earned}/{item.max_points} ұпай
+              <span
+                className={
+                  item.is_correct
+                    ? 'equiz-status-ok'
+                    : item.is_partial
+                    ? 'equiz-status-partial'
+                    : 'equiz-status-wrong'
+                }
+              >
+                {item.is_correct ? 'Дұрыс' : item.is_partial ? 'Ішінара' : 'Қате'} ·{' '}
+                {item.points_earned}/{item.max_points} ұпай
               </span>
             </div>
 
@@ -322,9 +360,11 @@ const Result: React.FC = () => {
                 const isRightAnswer = item.correct_keys.includes(letter);
 
                 let optionClass = 'equiz-option';
-                if (isRightAnswer) {
+                if (isUserChoice && isRightAnswer) {
                   optionClass += ' equiz-opt-correct';
-                } else if (isUserChoice) {
+                } else if (!isUserChoice && isRightAnswer) {
+                  optionClass += ' equiz-opt-missed';
+                } else if (isUserChoice && !isRightAnswer) {
                   optionClass += ' equiz-opt-wrong';
                 }
 
@@ -337,10 +377,11 @@ const Result: React.FC = () => {
                       {isUserChoice && !isRightAnswer && (
                         <span className="tag equiz-tag-wrong">Сіздің жауабыңыз ✕</span>
                       )}
-                      {isRightAnswer && (
-                        <span className="tag equiz-tag-correct-solid">
-                          {isUserChoice ? 'Сіз таңдадыңыз ✓' : 'Дұрыс жауап ✓'}
-                        </span>
+                      {isUserChoice && isRightAnswer && (
+                        <span className="tag equiz-tag-correct-solid">Сіз таңдадыңыз ✓</span>
+                      )}
+                      {!isUserChoice && isRightAnswer && (
+                        <span className="tag equiz-tag-missed">Дұрыс нұсқа</span>
                       )}
                     </div>
                   </div>

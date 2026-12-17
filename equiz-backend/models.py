@@ -1,7 +1,7 @@
 import uuid
 import secrets
 from datetime import datetime, timezone
-from sqlalchemy import String, Integer, Boolean, DateTime, ForeignKey, Text, JSON
+from sqlalchemy import String, Integer, Float, Boolean, DateTime, ForeignKey, Text, JSON
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from database import Base
@@ -14,7 +14,7 @@ def _uuid() -> str:
 
 
 def _share_code() -> str:
-    return secrets.token_urlsafe(6)
+    return secrets.token_urlsafe(16)
 
 
 def _utcnow() -> datetime:
@@ -38,7 +38,13 @@ class Deck(Base):
     is_archived: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False, index=True)
 
     settings: Mapped[dict] = mapped_column(
-        JSONType, nullable=False, default=lambda: {"time_limit_sec": None}
+        JSONType,
+        nullable=False,
+        default=lambda: {
+            "time_limit_sec": None,
+            "instant_feedback": True,
+            "scoring_mode": "strict",
+        },
     )
     # Болашақта миграциясыз жаңа өрістер қосуға арналған әмбебап контейнер
     meta: Mapped[dict] = mapped_column(JSONType, nullable=False, default=dict)
@@ -97,18 +103,21 @@ class QuizAttempt(Base):
     # Сессияны бөтен адамның бұзуынан қорғайтын хэш-токен
     token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
 
-    # "in_progress" | "completed"
+    # "in_progress" | "completed" | "abandoned" | "expired" | "stopped"
     status: Mapped[str] = mapped_column(String(20), nullable=False, default="in_progress", index=True)
 
     # Бетті жаңартқанда сұрақтардың бастапқы ретін сақтап тұру үшін
     question_order: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
 
-    score: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    score: Mapped[float | None] = mapped_column(Float, nullable=True)
     max_score: Mapped[int | None] = mapped_column(Integer, nullable=True)
     details: Mapped[list] = mapped_column(JSONType, nullable=False, default=list)
 
     started_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, default=_utcnow
+    )
+    last_active_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=_utcnow
     )
     finished_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True

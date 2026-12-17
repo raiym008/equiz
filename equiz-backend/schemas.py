@@ -23,6 +23,7 @@ class McqPublicPayload(BaseModel):
     question: str
     images: List[str] = Field(default_factory=list)
     options: Dict[str, str]
+    option_order: List[str] = Field(default_factory=list)
     is_multi: bool
 
 
@@ -52,6 +53,9 @@ class StudyItemOut(StudyItemCreate):
 
 class DeckSettings(BaseModel):
     time_limit_sec: Optional[int] = Field(default=None, ge=10)
+    # Quizizz режимі әдепкі қосулы; мұғалім False қылса — қатаң емтихан режимі
+    instant_feedback: bool = True
+    scoring_mode: Literal["strict", "partial"] = "strict"
 
 
 class DeckCreate(BaseModel):
@@ -98,6 +102,7 @@ class SharedQuizInfo(BaseModel):
     question_count: int
     time_limit_sec: Optional[int]
     is_active: bool
+    instant_feedback: bool = True
 
 
 class QuizStartRequest(BaseModel):
@@ -131,6 +136,11 @@ class QuizSessionOut(BaseModel):
     started_at: datetime
     remaining_seconds: Optional[int] = None
     items: List[QuizItemPublic]
+    # Бет жаңартылса келесі жауапсыз сұрақтан жалғастыру үшін
+    answered_item_ids: List[str] = Field(default_factory=list)
+    current_score: Union[int, float] = 0
+    streak: int = 0
+    best_streak: int = 0
 
 
 class QuizAnswerSubmit(BaseModel):
@@ -139,6 +149,7 @@ class QuizAnswerSubmit(BaseModel):
 
 
 class QuizSubmitRequest(BaseModel):
+    attempt_id: Optional[str] = None
     answers: List[QuizAnswerSubmit]
 
 
@@ -149,24 +160,50 @@ class QuizQuestionResult(BaseModel):
     options: Dict[str, str]
     selected_keys: List[str]
     correct_keys: List[str]
-    points_earned: int
+    points_earned: Union[int, float]
     max_points: int
     is_correct: bool
+    is_partial: bool = False
 
 
 class QuizAttemptOut(BaseModel):
     attempt_id: str
     participant_name: str
-    status: str
+    status: Literal["in_progress", "completed", "abandoned", "expired", "stopped"]
     is_late: bool
     deck_id: str
     deck_title: str
-    score: Optional[int]
+    score: Optional[Union[int, float]]
     max_score: Optional[int]
     started_at: datetime
+    last_active_at: Optional[datetime] = None
     finished_at: Optional[datetime]
     duration_seconds: Optional[int]
     details: List[QuizQuestionResult]
+
+
+# --- QUIZIZZ РЕЖИМІ: БІР СҰРАҚҚА БІРДЕН ЖАУАП ---
+class QuizSingleAnswerRequest(BaseModel):
+    item_id: str = Field(..., min_length=1, max_length=64)
+    selected_keys: List[str] = Field(default_factory=list, max_length=26)
+
+
+class QuizSingleAnswerResponse(BaseModel):
+    item_id: str
+    is_correct: bool
+    is_partial: bool
+    selected_keys: List[str]
+    correct_keys: List[str]
+    points_earned: Union[int, float]
+    max_points: int
+    current_score: Union[int, float]
+    max_score: int
+    streak: int
+    best_streak: int
+    answered_count: int
+    total_questions: int
+    is_finished: bool
+    final_result: Optional[QuizAttemptOut] = None
 
 
 # --- КАРТОЧКАЛАР (FLASHCARDS) ---

@@ -3,6 +3,7 @@ import type {
   AnswerCheckResponse,
   FlashcardStudyItem,
   PublicFlashcardItem,
+  QuizSingleAnswerResponse,
 } from '../types';
 
 export const questionService = {
@@ -44,6 +45,22 @@ export const questionService = {
   ): Promise<AnswerCheckResponse> =>
     api.post<AnswerCheckResponse>(
       `/public/attempts/${attemptId}/check`,
+      { item_id: itemId, selected_keys: selectedKeys },
+      {
+        headers: { 'X-Attempt-Token': token },
+        signal,
+      }
+    ),
+
+  answerPublicQuestion: (
+    attemptId: string,
+    token: string,
+    itemId: string,
+    selectedKeys: string[],
+    signal?: AbortSignal
+  ): Promise<QuizSingleAnswerResponse> =>
+    api.post<QuizSingleAnswerResponse>(
+      `/public/attempts/${attemptId}/answer`,
       { item_id: itemId, selected_keys: selectedKeys },
       {
         headers: { 'X-Attempt-Token': token },
