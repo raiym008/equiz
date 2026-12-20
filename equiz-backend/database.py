@@ -73,6 +73,13 @@ def run_safe_migrations() -> None:
                 conn.execute(text("ALTER TABLE decks ADD COLUMN source_file_url TEXT"))
             if "source_file_name" not in deck_cols:
                 conn.execute(text("ALTER TABLE decks ADD COLUMN source_file_name VARCHAR(255)"))
+            if "mode" not in deck_cols:
+                conn.execute(
+                    text("ALTER TABLE decks ADD COLUMN mode VARCHAR(20) NOT NULL DEFAULT 'quiz'")
+                )
+            conn.execute(
+                text("CREATE INDEX IF NOT EXISTS ix_decks_mode ON decks (mode)")
+            )
 
             # Ескі тесттерге бірегей share_code толтыру
             rows = conn.execute(
@@ -86,6 +93,12 @@ def run_safe_migrations() -> None:
             conn.execute(
                 text("CREATE UNIQUE INDEX IF NOT EXISTS ix_decks_share_code ON decks (share_code)")
             )
+
+        # 1.5. STUDY_ITEMS кестесін жаңарту (ticket_number)
+        if "study_items" in existing_tables:
+            item_cols = {c["name"] for c in inspector.get_columns("study_items")}
+            if "ticket_number" not in item_cols:
+                conn.execute(text("ALTER TABLE study_items ADD COLUMN ticket_number INTEGER"))
 
         # 2. QUIZ_ATTEMPTS кестесін жаңарту
         if "quiz_attempts" in existing_tables:

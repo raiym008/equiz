@@ -64,6 +64,7 @@ def _deck_to_out(deck: Deck) -> DeckOut:
         description=deck.description,
         source_file_url=deck.source_file_url,
         source_file_name=deck.source_file_name,
+        mode=deck.mode,
         is_active=deck.is_active,
         settings=deck.settings,
         created_at=deck.created_at,
@@ -89,7 +90,11 @@ def get_public_quiz_info(share_code: str, db: Session = Depends(get_db)):
     """1-қадам: Қатысушы сілтемені ашқанда тест атауы мен қысқаша ақпаратын көреді."""
     deck = (
         db.query(Deck)
-        .filter(Deck.share_code == share_code, Deck.is_archived.is_(False))
+        .filter(
+            Deck.share_code == share_code,
+            Deck.is_archived.is_(False),
+            Deck.mode == "quiz",
+        )
         .first()
     )
     if not deck:
@@ -344,16 +349,19 @@ def list_decks(db: Session = Depends(get_db)):
     for d in decks:
         mcq_count = sum(1 for i in d.items if i.item_type == "mcq")
         fc_count = sum(1 for i in d.items if i.item_type == "flashcard")
+        ticket_count = sum(1 for i in d.items if i.item_type == "ticket")
         summaries.append(
             DeckSummary(
                 id=d.id,
                 share_code=d.share_code,
                 title=d.title,
                 description=d.description,
+                mode=d.mode,
                 is_active=d.is_active,
                 item_count=len(d.items),
                 mcq_count=mcq_count,
                 flashcard_count=fc_count,
+                ticket_count=ticket_count,
                 attempt_count=len(d.attempts),
                 created_at=d.created_at,
             )
@@ -393,7 +401,11 @@ def create_deck(payload: DeckCreate, db: Session = Depends(get_db)):
 
 @router.get("/decks/{deck_id}", response_model=DeckOut, dependencies=ADMIN_DEPS)
 def get_deck(deck_id: str, db: Session = Depends(get_db)):
-    deck = db.query(Deck).filter(Deck.id == deck_id, Deck.is_archived.is_(False)).first()
+    deck = (
+        db.query(Deck)
+        .filter(Deck.id == deck_id, Deck.is_archived.is_(False), Deck.mode == "quiz")
+        .first()
+    )
     if not deck:
         raise HTTPException(status_code=404, detail="Материал табылмады")
     return _deck_to_out(deck)
@@ -401,7 +413,11 @@ def get_deck(deck_id: str, db: Session = Depends(get_db)):
 
 @router.put("/decks/{deck_id}", response_model=DeckOut, dependencies=ADMIN_DEPS)
 def update_deck(deck_id: str, payload: DeckCreate, db: Session = Depends(get_db)):
-    deck = db.query(Deck).filter(Deck.id == deck_id, Deck.is_archived.is_(False)).first()
+    deck = (
+        db.query(Deck)
+        .filter(Deck.id == deck_id, Deck.is_archived.is_(False), Deck.mode == "quiz")
+        .first()
+    )
     if not deck:
         raise HTTPException(status_code=404, detail="Материал табылмады")
 
@@ -490,7 +506,11 @@ def stop_result_attempt(attempt_id: str, db: Session = Depends(get_db)):
     dependencies=ADMIN_DEPS,
 )
 def get_flashcards(deck_id: str, only_review: bool = False, db: Session = Depends(get_db)):
-    deck = db.query(Deck).filter(Deck.id == deck_id, Deck.is_archived.is_(False)).first()
+    deck = (
+        db.query(Deck)
+        .filter(Deck.id == deck_id, Deck.is_archived.is_(False), Deck.mode == "quiz")
+        .first()
+    )
     if not deck:
         raise HTTPException(status_code=404, detail="Материал табылмады")
 
@@ -592,6 +612,7 @@ def get_public_flashcards(share_code: str, db: Session = Depends(get_db)):
             Deck.share_code == share_code,
             Deck.is_archived.is_(False),
             Deck.is_active.is_(True),
+            Deck.mode == "quiz",
         )
         .first()
     )
@@ -644,7 +665,7 @@ def check_public_answer(
 def start_admin_quiz(deck_id: str, db: Session = Depends(get_db)):
     deck = (
         db.query(Deck)
-        .filter(Deck.id == deck_id, Deck.is_archived.is_(False))
+        .filter(Deck.id == deck_id, Deck.is_archived.is_(False), Deck.mode == "quiz")
         .first()
     )
     if not deck:

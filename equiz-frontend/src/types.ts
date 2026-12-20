@@ -39,6 +39,8 @@ export type QuizAttemptStatus =
   | 'expired'
   | 'stopped';
 
+export type DeckMode = 'quiz' | 'ticket';
+
 export interface DeckSettings {
   time_limit_sec: number | null;
   instant_feedback?: boolean;
@@ -62,6 +64,7 @@ export interface DeckOut {
   description: string | null;
   source_file_url?: string | null;
   source_file_name?: string | null;
+  mode?: DeckMode;
   is_active: boolean;
   settings?: DeckSettings;
   items: StudyItemDraft[];
@@ -73,12 +76,27 @@ export interface DeckSummary {
   share_code: string;
   title: string;
   description: string | null;
+  mode?: DeckMode;
   is_active: boolean;
   item_count: number;
   mcq_count: number;
   flashcard_count: number;
+  ticket_count?: number;
   attempt_count: number;
   created_at: string;
+}
+
+export interface TicketItem {
+  id: string;
+  ticket_number: number | null;
+  question_text: string;
+  image_url: string | null;
+}
+
+export interface TicketUploadResponse {
+  deck_id: string;
+  mode: 'ticket';
+  count: number;
 }
 
 export interface SharedQuizInfo {

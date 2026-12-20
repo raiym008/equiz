@@ -75,6 +75,7 @@ class DeckOut(BaseModel):
     description: Optional[str]
     source_file_url: Optional[str] = None
     source_file_name: Optional[str] = None
+    mode: Literal["quiz", "ticket"] = "quiz"
     is_active: bool
     settings: DeckSettings
     created_at: datetime
@@ -86,10 +87,12 @@ class DeckSummary(BaseModel):
     share_code: str
     title: str
     description: Optional[str]
+    mode: Literal["quiz", "ticket"] = "quiz"
     is_active: bool
     item_count: int
     mcq_count: int
     flashcard_count: int
+    ticket_count: int = 0
     attempt_count: int
     created_at: datetime
 
@@ -218,3 +221,17 @@ class FlashcardStudyItem(BaseModel):
 
 class FlashcardMarkRequest(BaseModel):
     status: Literal["known", "review"]
+
+
+# --- БИЛЕТ ЖҮЙЕСІ (TICKETS) ---
+class TicketUploadResponse(BaseModel):
+    deck_id: str
+    mode: Literal["ticket"] = "ticket"
+    count: int
+
+
+class TicketItemOut(BaseModel):
+    id: str
+    ticket_number: Optional[int] = None
+    question_text: str
+    image_url: Optional[str] = None

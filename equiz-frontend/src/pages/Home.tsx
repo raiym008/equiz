@@ -136,6 +136,7 @@ const Home: React.FC = () => {
           white-space: nowrap;
         }
         .count-pill.fc { background: #f3e8ff; color: #7c3aed; }
+        .count-pill.ticket { background: #fef3c7; color: #b45309; }
         .count-pill.attempts { background: #ecfdf5; color: #059669; }
         .action-cell { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
         .btn-share-quick {
@@ -407,27 +408,40 @@ const Home: React.FC = () => {
               <tbody>
                 {filteredDecks.map((deck) => {
                   const isMenuOpen = openMenuId === deck.id;
+                  const isTicketDeck = deck.mode === 'ticket';
                   return (
                     <tr key={deck.id}>
                       <td>
                         <button
                           type="button"
                           className="test-name-btn"
-                          onClick={() => setSelectedDeck(deck)}
+                          onClick={() =>
+                            isTicketDeck
+                              ? navigate(`/tickets/${deck.id}`)
+                              : setSelectedDeck(deck)
+                          }
                         >
                           {deck.title}
                         </button>
                       </td>
                       <td>
                         <div className="pills-row">
-                          {deck.mcq_count > 0 && (
-                            <span className="count-pill">{deck.mcq_count} тест</span>
-                          )}
-                          {deck.flashcard_count > 0 && (
-                            <span className="count-pill fc">{deck.flashcard_count} карточка</span>
-                          )}
-                          {deck.attempt_count > 0 && (
-                            <span className="count-pill attempts">{deck.attempt_count} тапсырды</span>
+                          {isTicketDeck ? (
+                            <span className="count-pill ticket">
+                              Билет · {deck.ticket_count ?? deck.item_count} дана
+                            </span>
+                          ) : (
+                            <>
+                              {deck.mcq_count > 0 && (
+                                <span className="count-pill">{deck.mcq_count} тест</span>
+                              )}
+                              {deck.flashcard_count > 0 && (
+                                <span className="count-pill fc">{deck.flashcard_count} карточка</span>
+                              )}
+                              {deck.attempt_count > 0 && (
+                                <span className="count-pill attempts">{deck.attempt_count} тапсырды</span>
+                              )}
+                            </>
                           )}
                         </div>
                       </td>
@@ -436,7 +450,7 @@ const Home: React.FC = () => {
                       </td>
                       <td>
                         <div className="action-cell">
-                          {deck.mcq_count > 0 && (
+                          {!isTicketDeck && deck.mcq_count > 0 && (
                             <button
                               type="button"
                               className="btn-share-quick"
@@ -454,7 +468,11 @@ const Home: React.FC = () => {
                           <button
                             type="button"
                             className="btn-start"
-                            onClick={() => setSelectedDeck(deck)}
+                            onClick={() =>
+                              isTicketDeck
+                                ? navigate(`/tickets/${deck.id}`)
+                                : setSelectedDeck(deck)
+                            }
                           >
                             <svg width="11" height="11" viewBox="0 0 12 12" fill="currentColor">
                               <path d="M2.5 1.5L10.5 6L2.5 10.5V1.5Z" />
@@ -481,7 +499,7 @@ const Home: React.FC = () => {
 
                             {isMenuOpen && (
                               <div className="row-dropdown" onClick={(e) => e.stopPropagation()}>
-                                {deck.mcq_count > 0 && (
+                                {!isTicketDeck && deck.mcq_count > 0 && (
                                   <button
                                     type="button"
                                     className="dropdown-btn"
@@ -493,16 +511,18 @@ const Home: React.FC = () => {
                                     <span>Қатысушылар нәтижесі</span>
                                   </button>
                                 )}
-                                <button
-                                  type="button"
-                                  className="dropdown-btn"
-                                  onClick={() => {
-                                    setOpenMenuId(null);
-                                    navigate(`/edit/${deck.id}`);
-                                  }}
-                                >
-                                  <span>Өңдеу</span>
-                                </button>
+                                {!isTicketDeck && (
+                                  <button
+                                    type="button"
+                                    className="dropdown-btn"
+                                    onClick={() => {
+                                      setOpenMenuId(null);
+                                      navigate(`/edit/${deck.id}`);
+                                    }}
+                                  >
+                                    <span>Өңдеу</span>
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="dropdown-btn danger"

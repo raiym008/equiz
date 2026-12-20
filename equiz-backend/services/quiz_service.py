@@ -258,7 +258,11 @@ def start_participant_attempt(
 ) -> QuizSessionOut:
     deck = (
         db.query(Deck)
-        .filter(Deck.share_code == share_code, Deck.is_archived.is_(False))
+        .filter(
+            Deck.share_code == share_code,
+            Deck.is_archived.is_(False),
+            Deck.mode == "quiz",
+        )
         .first()
     )
     if not deck:

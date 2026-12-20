@@ -32,6 +32,7 @@ class Deck(Base):
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_file_url: Mapped[str | None] = mapped_column(Text, nullable=True)
     source_file_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    mode: Mapped[str] = mapped_column(String(20), nullable=False, default="quiz", index=True)
 
     # Сілтемені уақытша жабу/ашу және қауіпсіз өшіру (Soft Delete)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -76,6 +77,7 @@ class StudyItem(Base):
     )
     order_index: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
     item_type: Mapped[str] = mapped_column(String(32), nullable=False, index=True)
+    ticket_number: Mapped[int | None] = mapped_column(Integer, nullable=True)
     points: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
     payload: Mapped[dict] = mapped_column(JSONType, nullable=False)
 

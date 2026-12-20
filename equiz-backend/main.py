@@ -7,6 +7,7 @@ import config
 import storage
 from database import run_safe_migrations
 from routes import router
+from routes.tickets import router as tickets_router
 
 logger = logging.getLogger("equiz")
 
@@ -47,6 +48,7 @@ if (not storage.is_r2_configured()) or config.EXPOSE_LOCAL_UPLOADS:
     app.mount("/uploads", StaticFiles(directory=config.UPLOAD_DIR), name="uploads")
 
 app.include_router(router)
+app.include_router(tickets_router)
 
 
 @app.get("/")

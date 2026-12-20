@@ -37,6 +37,10 @@ const Flashcards =
   import.meta.env.VITE_APP_MODE === 'public'
     ? EmptyComponent
     : React.lazy(() => import('./pages/Flashcards'));
+const Tickets =
+  import.meta.env.VITE_APP_MODE === 'public'
+    ? EmptyComponent
+    : React.lazy(() => import('./pages/Tickets'));
 const Quiz =
   import.meta.env.VITE_APP_MODE === 'public'
     ? EmptyComponent
@@ -135,8 +139,10 @@ const App: React.FC = () => {
             <Route path="/results" element={<Results />} />
             <Route path="/settings" element={<Settings />} />
             <Route path="/upload" element={<UploadTest />} />
+            <Route path="/create" element={<UploadTest />} />
             <Route path="/edit/:id" element={<EditTest />} />
             <Route path="/flashcards/:id" element={<Flashcards />} />
+            <Route path="/tickets/:id" element={<Tickets />} />
             <Route path="/quiz/:id" element={<Quiz />} />
             <Route path="/result/:resultId" element={<Result />} />
           </Route>
